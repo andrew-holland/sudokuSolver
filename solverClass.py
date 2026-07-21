@@ -1,27 +1,3 @@
-example = [
-    [0, 0, 6, 0, 0, 0, 5, 0, 8],
-    [1, 0, 2, 3, 8, 0, 0, 0, 4],
-    [0, 0, 0, 2, 0, 0, 1, 9, 0],
-    [0, 0, 0, 0, 6, 3, 0, 4, 5],
-    [0, 6, 3, 4, 0, 5, 8, 7, 0],
-    [5, 4, 0, 9, 2, 0, 0, 0, 0],
-    [0, 8, 7, 0, 0, 4, 0, 0, 0],
-    [2, 0, 0, 0, 9, 8, 4, 0, 7],
-    [4, 0, 9, 0, 0, 0, 3, 0, 0]
-]
-
-example2 = [
-    [0, 8, 0, 6, 0, 0, 0, 1, 0],
-    [0, 0, 0, 0, 0, 8, 2, 5, 6],
-    [0, 0, 1, 0, 0, 0, 0, 0, 0],
-    [0, 0, 0, 9, 0, 4, 6, 0, 3],
-    [0, 0, 9, 0, 7, 0, 5, 0, 0],
-    [4, 0, 7, 5, 0, 2, 0, 0, 0],
-    [0, 0, 0, 0, 0, 0, 8, 0, 0],
-    [7, 1, 3, 4, 0, 0, 0, 0, 0],
-    [0, 5, 0, 0, 0, 9, 0, 3, 0]
-]
-
 class game:
     def __init__(self, grid):
         self.valueGrid = grid
@@ -30,7 +6,7 @@ class game:
         self.infoGrid = [[{} for _ in range(9)] for _ in range(9)]
         self.enteredValues = 0
         self.updateCount = 0
-        print(f"There are {self.openValues} empty cells to be solved")
+        # print(f"There are {self.openValues} empty cells to be solved")
 
         for i in range(len(self.infoGrid)):
             for j in range(len(self.infoGrid[i])):
@@ -81,7 +57,7 @@ class game:
                     same_box = self.infoGrid[i1][j1]["box"] == self.infoGrid[i2][j2]["box"]
                     if not (same_row or same_col or same_box):
                         continue
-                    print(f"Naked pair found: {pair} in cells {cells}")
+                    # print(f"Naked pair found: {pair} in cells {cells}")
                     # eliminate those values only from the shared house
                     for i in range(9):
                         for j in range(9):
@@ -96,16 +72,21 @@ class game:
                                 if in_same_house:
                                     for value in pair:
                                         if value in self.infoGrid[i][j]["possible_values"]:
-                                            print(f"Eliminating {value} from cell ({i+1}, {j+1})")
+                                            # print(f"Eliminating {value} from cell ({i+1}, {j+1})")
                                             self.infoGrid[i][j]["possible_values"].remove(value)
+
             #then use hidden pairs method
+            hidden_pairs_updates = self.search_hiddenPairs()
+            # if hidden_pairs_updates > 0:
+                # print(f"Hidden pair reductions applied: {hidden_pairs_updates}")
+
             #get the new sum of totalValues
             totalPossiblesNew = sum(len(self.infoGrid[i][j]["possible_values"]) for i in range(9) for j in range(9))
             if totalPossiblesNew == totalPossibles:
                 repeatLoop = False
             else:
                 totalPossibles = totalPossiblesNew
-
+            
     def enterValue(self, value, row, col):
         # enters value to grid and cell to put it
         self.valueGrid[row-1][col-1] = value
@@ -131,7 +112,7 @@ class game:
     def runSolver(self):
         loopNo = 0
         while self.openValues > 0:
-            print(f"Loop iteration {loopNo+1}, {self.openValues} empty cells remaining")
+            # print(f"Loop iteration {loopNo+1}, {self.openValues} empty cells remaining")
             loopUpdates = 0
             nakedSinglesUpdates = 1
             while nakedSinglesUpdates > 0:
@@ -142,28 +123,28 @@ class game:
                 hiddenSinglesUpdates = self.search_hiddenSingles()
                 loopUpdates += hiddenSinglesUpdates
             if loopUpdates == 0:
-                print(f"Loop iteration {loopNo+1} completed with {loopUpdates} updates.")
-                print("No further progress can be made with current strategies.")
+                # print(f"Loop iteration {loopNo+1} completed with {loopUpdates} updates.")
+                # print("No further progress can be made with current strategies.")
                 break
             else:
-                print(f"Loop iteration {loopNo+1} completed with {loopUpdates} updates.")
+                # print(f"Loop iteration {loopNo+1} completed with {loopUpdates} updates.")
                 loopNo += 1
-                print(f"Total updates so far: {self.enteredValues}")
-                print("Current state of the grid:")
-                self.printValueGrid()
-                if self.openValues <= 10:
-                    print(f"Only {self.openValues} empty cells remaining.")
-                    for i in range(9):
-                        for j in range(9):
-                            if self.infoGrid[i][j]["value"] == 0:
-                                print(self.infoGrid[i][j])
-        print("Solver finished. Remaining empty cells:", self.openValues)
-        print("infoGrid empty cells:")
-        for i in range(9):
-            for j in range(9):
-                if self.infoGrid[i][j]["value"] == 0:
-                    print(self.infoGrid[i][j])
-        self.printValueGrid()
+                # print(f"Total updates so far: {self.enteredValues}")
+                # print("Current state of the grid:")
+                # self.printValueGrid()
+                # if self.openValues <= 10:
+                #     # print(f"Only {self.openValues} empty cells remaining.")
+                #     for i in range(9):
+                #         for j in range(9):
+                #             if self.infoGrid[i][j]["value"] == 0:
+                #                 print(self.infoGrid[i][j])
+        # print("Solver finished. Remaining empty cells:", self.openValues)
+        # print("infoGrid empty cells:")
+        # for i in range(9):
+        #     for j in range(9):
+        #         if self.infoGrid[i][j]["value"] == 0:
+        #             print(self.infoGrid[i][j])
+        # self.printValueGrid()
 
     def search_nakedSingles(self):
         #check for any empty cells that have only one possible value, and fill them in
@@ -172,7 +153,7 @@ class game:
             for j in range(len(self.infoGrid[i])):
                 if self.infoGrid[i][j]["value"] == 0:
                     if len(self.infoGrid[i][j]["possible_values"]) == 1:
-                        print(f"Naked single found at row {i+1}, col {j+1}: {list(self.infoGrid[i][j]['possible_values'])[0]}")
+                        # print(f"Naked single found at row {i+1}, col {j+1}: {list(self.infoGrid[i][j]['possible_values'])[0]}")
                         singlesFound.append((list(self.infoGrid[i][j]['possible_values'])[0], i+1, j+1))
                         self.enterValue(list(self.infoGrid[i][j]['possible_values'])[0], i+1, j+1)
                 else:
@@ -189,7 +170,7 @@ class game:
             for digit in range(1, 10):
                 candidates = [j for j in range(9) if self.infoGrid[i][j]["value"] == 0 and digit in self.infoGrid[i][j]["possible_values"]]
                 if len(candidates) == 1:
-                    print(f"Hidden Single - Row {i+1}, Digit {digit}: {candidates}")
+                    # print(f"Hidden Single - Row {i+1}, Digit {digit}: {candidates}")
                     self.enterValue(digit, i+1, candidates[0]+1)
                     hidden_singles_found.append((digit, i+1, candidates[0]+1))
                     break
@@ -200,7 +181,7 @@ class game:
             for digit in range(1, 10):
                 candidates = [i for i in range(9) if self.infoGrid[i][j]["value"] == 0 and digit in self.infoGrid[i][j]["possible_values"]]
                 if len(candidates) == 1:
-                    print(f"Hidden Single - Column {j+1}, Digit {digit}: {candidates}")
+                    # print(f"Hidden Single - Column {j+1}, Digit {digit}: {candidates}")
                     self.enterValue(digit, candidates[0]+1, j+1)
                     hidden_singles_found.append((digit, candidates[0]+1, j+1))
                     break
@@ -222,7 +203,7 @@ class game:
                             ):
                                 candidates.append((i, j))
                     if len(candidates) == 1:
-                        print(f"Hidden Single - Box {box_row*3 + box_col + 1}, Digit {digit}: {candidates[0]}")
+                        # print(f"Hidden Single - Box {box_row*3 + box_col + 1}, Digit {digit}: {candidates[0]}")
                         self.enterValue(digit, candidates[0][0]+1, candidates[0][1]+1)
                         hidden_singles_found.append((digit, candidates[0][0]+1, candidates[0][1]+1))
                         break
@@ -231,30 +212,107 @@ class game:
         # print(len(hidden_singles_found), "hidden singles found and filled in")
         return len(hidden_singles_found)
 
-    def search_nakedPairs(self):
-        # check for any pairs of empty cells in a row that each have only two possible values, and that match
-        # and eliminate those values from each other cell in that row's possible values cells in that area
-        
-        pass
+    def _find_hidden_pair_in_unit(self, unit_cells):
+        # Look for a hidden pair inside one row/column/box:
+        # two empty cells in the same unit that together contain exactly the same
+        # two candidate digits, and those digits do not appear anywhere else in
+        # that unit. Once found, trim the candidates in those two cells so they
+        # only keep the pair digits.
+        updates = 0
+        for digit_a in range(1, 10):
+            for digit_b in range(digit_a + 1, 10):
+                # Collect the cells that can still take digit_a in this unit.
+                cells_with_digit_a = {
+                    (r, c)
+                    for (r, c) in unit_cells
+                    if self.infoGrid[r][c]["value"] == 0 and digit_a in self.infoGrid[r][c]["possible_values"]
+                }
+                # Collect the cells that can still take digit_b in this unit.
+                cells_with_digit_b = {
+                    (r, c)
+                    for (r, c) in unit_cells
+                    if self.infoGrid[r][c]["value"] == 0 and digit_b in self.infoGrid[r][c]["possible_values"]
+                }
+
+                # A hidden pair must appear in exactly two cells for each digit,
+                # and both digits must be confined to the same two cells.
+                if len(cells_with_digit_a) != 2 or len(cells_with_digit_b) != 2:
+                    continue
+                if cells_with_digit_a != cells_with_digit_b:
+                    continue
+
+                pair_cells = list(cells_with_digit_a)
+                pair = (digit_a, digit_b)
+                # print(f"Hidden pair found: {pair} in cells {pair_cells}")
+
+                # Remove any extra candidates from the two paired cells so they
+                # only keep the hidden pair digits.
+                for (r, c) in pair_cells:
+                    current_candidates = self.infoGrid[r][c]["possible_values"]
+                    reduced_candidates = [value for value in current_candidates if value in pair]
+                    if len(reduced_candidates) < len(current_candidates):
+                        self.infoGrid[r][c]["possible_values"] = reduced_candidates
+                        updates += 1
+                        # print(f"Reducing cell ({r+1}, {c+1}) to hidden pair {pair}")
+
+        return updates
 
     def search_hiddenPairs(self):
-        #check for any pairs of empty cells in a row, column, or box that have the same two possible values, and eliminate those values from other cells in that area
-        pass
+        # check for any pairs of empty cells in a row, column, or box that have the same two possible values,
+        # and eliminate other candidates from those two cells so they become a naked pair
+        total_updates = 0
+
+        # rows
+        for i in range(9):
+            unit_cells = [(i, j) for j in range(9)]
+            total_updates += self._find_hidden_pair_in_unit(unit_cells)
+
+        # columns
+        for j in range(9):
+            unit_cells = [(i, j) for i in range(9)]
+            total_updates += self._find_hidden_pair_in_unit(unit_cells)
+
+        # boxes
+        for box in range(9):
+            box_row = (box // 3) * 3
+            box_col = (box % 3) * 3
+            unit_cells = [
+                (box_row + r, box_col + c)
+                for r in range(3)
+                for c in range(3)
+            ]
+            total_updates += self._find_hidden_pair_in_unit(unit_cells)
+
+        return total_updates
 
 
+if __name__ == '__main__':
+    example = [
+        [0, 0, 6, 0, 0, 0, 5, 0, 8],
+        [1, 0, 2, 3, 8, 0, 0, 0, 4],
+        [0, 0, 0, 2, 0, 0, 1, 9, 0],
+        [0, 0, 0, 0, 6, 3, 0, 4, 5],
+        [0, 6, 3, 4, 0, 5, 8, 7, 0],
+        [5, 4, 0, 9, 2, 0, 0, 0, 0],
+        [0, 8, 7, 0, 0, 4, 0, 0, 0],
+        [2, 0, 0, 0, 9, 8, 4, 0, 7],
+        [4, 0, 9, 0, 0, 0, 3, 0, 0]
+    ]
 
-# game1 = game(grid=example)
-game2 = game(grid=example2)
+    example2 = [
+        [0, 8, 0, 6, 0, 0, 0, 1, 0],
+        [0, 0, 0, 0, 0, 8, 2, 5, 6],
+        [0, 0, 1, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 9, 0, 4, 6, 0, 3],
+        [0, 0, 9, 0, 7, 0, 5, 0, 0],
+        [4, 0, 7, 5, 0, 2, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 8, 0, 0],
+        [7, 1, 3, 4, 0, 0, 0, 0, 0],
+        [0, 5, 0, 0, 0, 9, 0, 3, 0]
+    ]
+    # game1 = game(grid=example)
+    game2 = game(grid=example2)
+    game2.runSolver()
 
-    
-# game1.printValueGrid()
-game2.runSolver()
 
-
-
-#get waveform functions, list of numbers that empty cells can take
-#for each empty cell, look at the row, column, and 3x3 box to determine which numbers are already present
-#then create a list of numbers from 1-9 that are not present in those areas, which will be the possible values for that empty cell
-#this informs the first check of the algorithm, which is to see if any empty cells have only one possible value
-#and if so, fill that cell with that value and reassess until this offers no further progress
 
