@@ -3,7 +3,7 @@ from solverClass import game
 
 df = pd.read_csv('sudoku-3m.csv')
 
-toAttempt = 100
+toAttempt = 200
 solvedTotal = 0
 
 print(df.shape)
