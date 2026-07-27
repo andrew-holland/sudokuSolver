@@ -1,6 +1,10 @@
 class game:
-    def __init__(self, grid):
-        self.valueGrid = grid
+    def __init__(self, gridStr):
+        self.valueGridStr = gridStr
+        self.valueGrid = [
+            [0 if char == '.' else int(char) for char in self.valueGridStr[row_index:row_index + 9]]
+            for row_index in range(0, len(self.valueGridStr), 9)
+        ]
         self.openValues = sum(1 for row in self.valueGrid for value in row if value == 0)
         # get grid shape
         self.infoGrid = [[{} for _ in range(9)] for _ in range(9)]
@@ -109,7 +113,7 @@ class game:
                     row_str.append('|')
             print(' '.join(row_str))
 
-    def runSolver(self):
+    def runSolverAuto(self):
         loopNo = 0
         while self.openValues > 0:
             # print(f"Loop iteration {loopNo+1}, {self.openValues} empty cells remaining")
@@ -123,28 +127,25 @@ class game:
                 hiddenSinglesUpdates = self.search_hiddenSingles()
                 loopUpdates += hiddenSinglesUpdates
             if loopUpdates == 0:
-                # print(f"Loop iteration {loopNo+1} completed with {loopUpdates} updates.")
-                # print("No further progress can be made with current strategies.")
                 break
             else:
-                # print(f"Loop iteration {loopNo+1} completed with {loopUpdates} updates.")
+
                 loopNo += 1
-                # print(f"Total updates so far: {self.enteredValues}")
-                # print("Current state of the grid:")
-                # self.printValueGrid()
-                # if self.openValues <= 10:
-                #     # print(f"Only {self.openValues} empty cells remaining.")
-                #     for i in range(9):
-                #         for j in range(9):
-                #             if self.infoGrid[i][j]["value"] == 0:
-                #                 print(self.infoGrid[i][j])
-        # print("Solver finished. Remaining empty cells:", self.openValues)
-        # print("infoGrid empty cells:")
-        # for i in range(9):
-        #     for j in range(9):
-        #         if self.infoGrid[i][j]["value"] == 0:
-        #             print(self.infoGrid[i][j])
-        # self.printValueGrid()
+
+    def solverStep(self):
+        #function to run searches, and identify a value to enter and enter
+        #like runsolver auto but without while loops etc
+        #first check for naked singles in your area
+        allSingles = []
+        nakedSingles = self.search_nakedSingles()
+        hiddenSingles = self.search_hiddenSingles()
+        print(nakedSingles)
+        print(hiddenSingles)
+        allSingles.extend(self.search_nakedSingles())
+        allSingles.extend(self.search_hiddenSingles())
+        print(allSingles)
+        if len(allSingles) > 0:
+            self.enterValue(value = allSingles[0][0], row = allSingles[0][1], col = allSingles[0][2])
 
     def search_nakedSingles(self):
         #check for any empty cells that have only one possible value, and fill them in
@@ -154,12 +155,12 @@ class game:
                 if self.infoGrid[i][j]["value"] == 0:
                     if len(self.infoGrid[i][j]["possible_values"]) == 1:
                         # print(f"Naked single found at row {i+1}, col {j+1}: {list(self.infoGrid[i][j]['possible_values'])[0]}")
-                        singlesFound.append((list(self.infoGrid[i][j]['possible_values'])[0], i+1, j+1))
-                        self.enterValue(list(self.infoGrid[i][j]['possible_values'])[0], i+1, j+1)
+                        singlesFound.append((list(self.infoGrid[i][j]['possible_values'])[0], i+1, j+1, 'naked single'))
+                        #self.enterValue(list(self.infoGrid[i][j]['possible_values'])[0], i+1, j+1)
                 else:
                     continue
         # print(len(singlesFound), "naked singles found and filled in")
-        return(len(singlesFound))
+        return(singlesFound)
     
     def search_hiddenSingles(self):
         hidden_singles_found = []
@@ -171,8 +172,8 @@ class game:
                 candidates = [j for j in range(9) if self.infoGrid[i][j]["value"] == 0 and digit in self.infoGrid[i][j]["possible_values"]]
                 if len(candidates) == 1:
                     # print(f"Hidden Single - Row {i+1}, Digit {digit}: {candidates}")
-                    self.enterValue(digit, i+1, candidates[0]+1)
-                    hidden_singles_found.append((digit, i+1, candidates[0]+1))
+                    # self.enterValue(digit, i+1, candidates[0]+1)
+                    hidden_singles_found.append((digit, i+1, candidates[0]+1, 'rows'))
                     break
 
         # check columns
@@ -182,8 +183,8 @@ class game:
                 candidates = [i for i in range(9) if self.infoGrid[i][j]["value"] == 0 and digit in self.infoGrid[i][j]["possible_values"]]
                 if len(candidates) == 1:
                     # print(f"Hidden Single - Column {j+1}, Digit {digit}: {candidates}")
-                    self.enterValue(digit, candidates[0]+1, j+1)
-                    hidden_singles_found.append((digit, candidates[0]+1, j+1))
+                    # self.enterValue(digit, candidates[0]+1, j+1)
+                    hidden_singles_found.append((digit, candidates[0]+1, j+1, 'cols'))
                     break
 
         # check boxes
@@ -204,13 +205,11 @@ class game:
                                 candidates.append((i, j))
                     if len(candidates) == 1:
                         # print(f"Hidden Single - Box {box_row*3 + box_col + 1}, Digit {digit}: {candidates[0]}")
-                        self.enterValue(digit, candidates[0][0]+1, candidates[0][1]+1)
-                        hidden_singles_found.append((digit, candidates[0][0]+1, candidates[0][1]+1))
+                        # self.enterValue(digit, candidates[0][0]+1, candidates[0][1]+1)
+                        hidden_singles_found.append((digit, candidates[0][0]+1, candidates[0][1]+1, 'box'))
                         break
-                        
-
         # print(len(hidden_singles_found), "hidden singles found and filled in")
-        return len(hidden_singles_found)
+        return hidden_singles_found
 
     def _find_hidden_pair_in_unit(self, unit_cells):
         # Look for a hidden pair inside one row/column/box:
@@ -287,32 +286,86 @@ class game:
 
 
 if __name__ == '__main__':
-    example = [
-        [0, 0, 6, 0, 0, 0, 5, 0, 8],
-        [1, 0, 2, 3, 8, 0, 0, 0, 4],
-        [0, 0, 0, 2, 0, 0, 1, 9, 0],
-        [0, 0, 0, 0, 6, 3, 0, 4, 5],
-        [0, 6, 3, 4, 0, 5, 8, 7, 0],
-        [5, 4, 0, 9, 2, 0, 0, 0, 0],
-        [0, 8, 7, 0, 0, 4, 0, 0, 0],
-        [2, 0, 0, 0, 9, 8, 4, 0, 7],
-        [4, 0, 9, 0, 0, 0, 3, 0, 0]
-    ]
-
-    example2 = [
-        [0, 8, 0, 6, 0, 0, 0, 1, 0],
-        [0, 0, 0, 0, 0, 8, 2, 5, 6],
-        [0, 0, 1, 0, 0, 0, 0, 0, 0],
-        [0, 0, 0, 9, 0, 4, 6, 0, 3],
-        [0, 0, 9, 0, 7, 0, 5, 0, 0],
-        [4, 0, 7, 5, 0, 2, 0, 0, 0],
-        [0, 0, 0, 0, 0, 0, 8, 0, 0],
-        [7, 1, 3, 4, 0, 0, 0, 0, 0],
-        [0, 5, 0, 0, 0, 9, 0, 3, 0]
-    ]
+    import pandas as pd
+    # df = pd.read_csv('sudoku-3m.csv')
+    # row = df.iloc[123]
+    # puzzleStr = str(row['puzzle']).strip()
+    puzzleStr = '471...8............2.1.9.4....5..698....8..7......2...7...9....6.8.7..51..4...3..'
+    print(puzzleStr)
     # game1 = game(grid=example)
-    game2 = game(grid=example2)
-    game2.runSolver()
+    game2 = game(gridStr=puzzleStr)
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
+    game2.solverStep()
+    game2.printValueGrid()
 
+    # example2 = [
+    #     [0, 8, 0, 6, 0, 0, 0, 1, 0],
+    #     [0, 0, 0, 0, 0, 8, 2, 5, 6],
+    #     [0, 0, 1, 0, 0, 0, 0, 0, 0],
+    #     [0, 0, 0, 9, 0, 4, 6, 0, 3],
+    #     [0, 0, 9, 0, 7, 0, 5, 0, 0],
+    #     [4, 0, 7, 5, 0, 2, 0, 0, 0],
+    #     [0, 0, 0, 0, 0, 0, 8, 0, 0],
+    #     [7, 1, 3, 4, 0, 0, 0, 0, 0],
+    #     [0, 5, 0, 0, 0, 9, 0, 3, 0]
+    # ]
 
 
