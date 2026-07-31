@@ -33,6 +33,12 @@ class Visualiser(tk.Tk):
 
         self.game = None
         self.stdout_q = queue.Queue()
+        self.default_bg = 'white'
+        self.green_bg = '#c8ffc8'
+        self.amber_bg = '#ffe8b3'
+        self.last_grid = None
+        self.last_changed_cells = []
+        self.show_possibles = False
 
         # Frames
         left = tk.Frame(self)
@@ -41,22 +47,61 @@ class Visualiser(tk.Tk):
         right.pack(side=tk.RIGHT, fill=tk.BOTH)
 
         # Grid canvas
-        self.grid_frame = tk.Frame(left)
-        self.grid_frame.pack(padx=10, pady=10)
+        self.grid_frame = tk.Frame(left, bg='black', bd=3, relief='solid')
+        self.grid_frame.pack(padx=10, pady=10, fill=tk.BOTH, expand=True)
+        self.grid_frame.pack_propagate(False)
 
         self.cells = [[None for _ in range(9)] for _ in range(9)]
         for r in range(9):
             for c in range(9):
-                lbl = tk.Label(self.grid_frame, text='', width=4, height=2, borderwidth=1, relief='solid', font=('Helvetica', 16))
-                lbl.grid(row=r, column=c, padx=(0 if c % 3 else 2), pady=(0 if r % 3 else 2))
+                lbl = tk.Label(
+                    self.grid_frame,
+                    text='',
+                    borderwidth=0,
+                    relief='flat',
+                    font=('Helvetica', 16),
+                    bg=self.default_bg,
+                    justify='center',
+                    anchor='center',
+                )
+                lbl.grid(row=2 * r, column=2 * c, sticky='nsew')
                 self.cells[r][c] = lbl
+
+        # Make all cell rows and columns equal-sized so boxes remain square
+        for grid_index in range(17):
+            if grid_index % 2 == 0:
+                self.grid_frame.rowconfigure(grid_index, weight=1)
+                self.grid_frame.columnconfigure(grid_index, weight=1)
+            else:
+                self.grid_frame.rowconfigure(grid_index, weight=0, minsize=2)
+                self.grid_frame.columnconfigure(grid_index, weight=0, minsize=2)
+
+        # Add thin 9x9 grid separators
+        for sep_col in range(1, 17, 2):
+            separator = tk.Frame(self.grid_frame, bg='#999999', width=1)
+            separator.grid(row=0, column=sep_col, rowspan=17, sticky='ns')
+
+        for sep_row in range(1, 17, 2):
+            separator = tk.Frame(self.grid_frame, bg='#999999', height=1)
+            separator.grid(row=sep_row, column=0, columnspan=17, sticky='ew')
+
+        # Add thicker 3x3 box separators
+        for sep_col in (5, 11):
+            separator = tk.Frame(self.grid_frame, bg='black', width=3)
+            separator.grid(row=0, column=sep_col, rowspan=17, sticky='ns')
+
+        for sep_row in (5, 11):
+            separator = tk.Frame(self.grid_frame, bg='black', height=3)
+            separator.grid(row=sep_row, column=0, columnspan=17, sticky='ew')
 
         # Controls
         ctrl = tk.Frame(left)
         ctrl.pack(fill=tk.X, padx=10)
         tk.Button(ctrl, text='New Game', command=self.new_game).pack(side=tk.LEFT)
-        tk.Button(ctrl, text='Run Solver', command=self.run_solver).pack(side=tk.LEFT)
+        # tk.Button(ctrl, text='Run Solver', command=self.run_solver).pack(side=tk.LEFT)
         tk.Button(ctrl, text='Step Update', command=self.update_grid).pack(side=tk.LEFT)
+        tk.Button(ctrl, text='Toggle Possibles', command=self.toggle_possibles).pack(side=tk.LEFT)
+        tk.Button(ctrl, text='Print Str', command=self.printStr).pack(side=tk.LEFT)
 
         # Log
         tk.Label(right, text='Solver Log').pack()
@@ -65,12 +110,21 @@ class Visualiser(tk.Tk):
 
         # Polling
         self.after(100, self.poll_stdout)
-        self.after(500, self.update_grid)
 
     def new_game(self):
         if game is None:
             self.log_write('solverClass.Game not available')
             return
+
+        self.last_grid = None
+        self.last_changed_cells = []
+        self.show_possibles = False
+        self._reset_cell_backgrounds()
+        for r in range(9):
+            for c in range(9):
+                self.cells[r][c]['text'] = ''
+                self.cells[r][c]['font'] = ('Helvetica', 16)
+
         try:
             self.game = game(gridStr=self.gridStr)
             self.update_grid()
@@ -100,7 +154,15 @@ class Visualiser(tk.Tk):
 
         t = threading.Thread(target=target, daemon=True)
         t.start()
-        self.log_write('Solver started')
+
+    def toggle_possibles(self):
+        self.show_possibles = not self.show_possibles
+        self.refresh_grid()
+
+
+    def printStr(self):
+        msg = self.game.getStr()
+        self.log_write(msg)
 
     def poll_stdout(self):
         try:
@@ -119,10 +181,39 @@ class Visualiser(tk.Tk):
         self.log.see(tk.END)
         self.log.configure(state='disabled')
 
-    def update_grid(self):
+    def _clear_old_highlights(self):
+        for r, c in self.last_changed_cells:
+            cell = self.cells[r][c]
+            if cell['bg'] == self.green_bg:
+                cell['bg'] = self.amber_bg
+
+    def _reset_cell_backgrounds(self):
+        for r in range(9):
+            for c in range(9):
+                self.cells[r][c]['bg'] = self.default_bg
+
+    def _format_possible_text(self, possibles):
+        if not possibles:
+            return ''
+        text = ''
+        for n in range(1, 10):
+            text += str(n) if n in possibles else ' '
+            if n % 3 == 0 and n != 9:
+                text += '\n'
+        return text
+
+    def _render_cell(self, r, c, txt, possibles=None):
+        cell = self.cells[r][c]
+        if txt:
+            cell['text'] = txt
+            cell['font'] = ('Helvetica', 16)
+        else:
+            cell['text'] = self._format_possible_text(possibles or set())
+            cell['font'] = ('Helvetica', 9)
+
+    def refresh_grid(self):
         if not self.game:
             return
-        # Try to read grid from common attribute names
         grid = None
         for name in ('valueGrid', 'board', 'cells'):
             if hasattr(self.game, name):
@@ -130,18 +221,59 @@ class Visualiser(tk.Tk):
                 break
         if grid is None:
             return
-        # Expect grid to be 9x9-like
+
         try:
+            self._clear_old_highlights()
+            new_changed = []
+            info_grid = getattr(self.game, 'infoGrid', None)
             for r in range(9):
                 for c in range(9):
                     val = grid[r][c]
                     txt = str(val) if val not in (0, None, '') else ''
-                    self.cells[r][c]['text'] = txt
+                    if self.last_grid is not None and txt != self.last_grid[r][c]:
+                        self._render_cell(r, c, txt)
+                        self.cells[r][c]['bg'] = self.green_bg
+                        new_changed.append((r, c))
+                    else:
+                        possibles = None
+                        if self.show_possibles and not txt and info_grid is not None:
+                            try:
+                                possibles = info_grid[r][c].get('possible_values', [])
+                            except Exception:
+                                possibles = None
+                        self._render_cell(r, c, txt, possibles)
+                        if self.cells[r][c]['bg'] not in (self.green_bg, self.amber_bg):
+                            self.cells[r][c]['bg'] = self.default_bg
+
+            self.last_grid = [[str(grid[r][c]) if grid[r][c] not in (0, None, '') else '' for c in range(9)] for r in range(9)]
+            self.last_changed_cells = new_changed
         except Exception:
             pass
 
+    def _step_solver(self):
+        if self.game is None:
+            return
+        old_stdout = sys.stdout
+        sys.stdout = StdoutRedirector(self.stdout_q)
+        try:
+            if hasattr(self.game, 'solverStep'):
+                self.game.solverStep()
+            else:
+                self.log_write('No solverStep method on Game')
+        except Exception as e:
+            self.stdout_q.put(f'Exception in solver step: {e}\n')
+        finally:
+            sys.stdout = old_stdout
+
+    def update_grid(self):
+        if not self.game:
+            return
+        # Run the solver step synchronously for Step Update, then refresh.
+        self._step_solver()
+        self.refresh_grid()
+
 
 if __name__ == '__main__':
-    puzzleStr = '471...8............2.1.9.4....5..698....8..7......2...7...9....6.8.7..51..4...3..'
+    puzzleStr = '..5983746387654219..9271385.387...249..3.58677..84..31..31984.2.9.4..6.88..5..193'
     app = Visualiser(gridStr=puzzleStr)
     app.mainloop()
