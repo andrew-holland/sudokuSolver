@@ -1,5 +1,10 @@
 from itertools import combinations
 import copy
+import time
+
+class SolverDeadEnd(Exception):
+    """Raised when the solver reaches a contradiction or other dead end."""
+
 
 class game:
     def __init__(self, gridStr, verbose_steps=True, aligned_pair_mode="auto"):
@@ -18,6 +23,8 @@ class game:
         self.enteredValues = 0
         self.updateCount = 0
         self._peer_cache = {}
+        self._use_conservative_initial_pass = True
+        self._dead_end_logged = False
         # print(f"There are {self.openValues} empty cells to be solved")
 
         for i in range(len(self.infoGrid)):
@@ -29,99 +36,83 @@ class game:
                     "value": self.valueGrid[i][j],
                     "possible_values": []
                 }
-        self.updatePossibleValues()
+        self.updatePossibleValues(limit_to_basic=True)
 
-    def updatePossibleValues(self):
-        repeatLoop = True
-        totalPossibles = sum(len(self.infoGrid[i][j]["possible_values"]) for i in range(9) for j in range(9))
+    def _report_dead_end(self, reason):
+        if not self._dead_end_logged:
+            self._dead_end_logged = True
+            if self.verbose_steps:
+                print(f"No progress: {reason}")
+        raise SolverDeadEnd(reason)
+
+    def updatePossibleValues(self, limit_to_basic=False):
         self.updateCount += 1
-        while repeatLoop:
-                
-            #first rule out clearly impossible values based on whats already in rows/columns and boxes
-            for i in range(9):
-                for j in range(9):
-                    if self.infoGrid[i][j]["value"] == 0:
-                        row_values = {self.infoGrid[i][k]["value"] for k in range(9) if self.infoGrid[i][k]["value"] != 0}
-                        col_values = {self.infoGrid[k][j]["value"] for k in range(9) if self.infoGrid[k][j]["value"] != 0}
-                        box_values = {self.infoGrid[(i // 3) * 3 + k // 3][(j // 3) * 3 + k % 3]["value"] for k in range(9) if self.infoGrid[(i // 3) * 3 + k // 3][(j // 3) * 3 + k % 3]["value"] != 0}
-                        base_possible = {1, 2, 3, 4, 5, 6, 7, 8, 9} - row_values - col_values - box_values
-                        # Preserve any earlier eliminations (e.g. from XY-chains) by
-                        # intersecting existing possibles with the freshly computed
-                        # base set. If existing is empty, treat it as unset and use
-                        # the base_possible.
-                        existing = set(self.infoGrid[i][j]["possible_values"])
-                        if existing:
-                            new_possible = existing & base_possible
-                        else:
-                            new_possible = base_possible
-                        self.infoGrid[i][j]["possible_values"] = list(new_possible)
-                    else:
-                        self.infoGrid[i][j]["possible_values"] = []
 
-            # then rule out values using naked pairs method.
-            # A naked pair must be detected within a single unit (row/column/box),
-            # not globally across the full grid.
-            def apply_naked_pairs_to_unit(unit_cells):
-                pair_to_cells = {}
+        def apply_naked_pairs_to_unit(unit_cells):
+            pair_to_cells = {}
+            for (r, c) in unit_cells:
+                if self.infoGrid[r][c]["value"] != 0:
+                    continue
+                possibles = self.infoGrid[r][c]["possible_values"]
+                if len(possibles) != 2:
+                    continue
+                key = tuple(sorted(possibles))
+                if key not in pair_to_cells:
+                    pair_to_cells[key] = []
+                pair_to_cells[key].append((r, c))
+
+            for pair, cells in pair_to_cells.items():
+                if len(cells) != 2:
+                    continue
+                pair_cells = set(cells)
                 for (r, c) in unit_cells:
+                    if (r, c) in pair_cells:
+                        continue
                     if self.infoGrid[r][c]["value"] != 0:
                         continue
-                    possibles = self.infoGrid[r][c]["possible_values"]
-                    if len(possibles) != 2:
-                        continue
-                    key = tuple(sorted(possibles))
-                    if key not in pair_to_cells:
-                        pair_to_cells[key] = []
-                    pair_to_cells[key].append((r, c))
+                    for value in pair:
+                        if value in self.infoGrid[r][c]["possible_values"]:
+                            self.infoGrid[r][c]["possible_values"].remove(value)
 
-                for pair, cells in pair_to_cells.items():
-                    if len(cells) != 2:
-                        continue
-                    pair_cells = set(cells)
-                    for (r, c) in unit_cells:
-                        if (r, c) in pair_cells:
-                            continue
-                        if self.infoGrid[r][c]["value"] != 0:
-                            continue
-                        for value in pair:
-                            if value in self.infoGrid[r][c]["possible_values"]:
-                                self.infoGrid[r][c]["possible_values"].remove(value)
-
-            # Rows
-            for i in range(9):
-                apply_naked_pairs_to_unit([(i, j) for j in range(9)])
-
-            # Columns
+        # First rule out clearly impossible values based on the current row/column/box state.
+        for i in range(9):
             for j in range(9):
-                apply_naked_pairs_to_unit([(i, j) for i in range(9)])
+                if self.infoGrid[i][j]["value"] == 0:
+                    row_values = {self.infoGrid[i][k]["value"] for k in range(9) if self.infoGrid[i][k]["value"] != 0}
+                    col_values = {self.infoGrid[k][j]["value"] for k in range(9) if self.infoGrid[k][j]["value"] != 0}
+                    box_values = {self.infoGrid[(i // 3) * 3 + k // 3][(j // 3) * 3 + k % 3]["value"] for k in range(9) if self.infoGrid[(i // 3) * 3 + k // 3][(j // 3) * 3 + k % 3]["value"] != 0}
+                    base_possible = {1, 2, 3, 4, 5, 6, 7, 8, 9} - row_values - col_values - box_values
+                    existing = set(self.infoGrid[i][j]["possible_values"])
+                    if existing:
+                        new_possible = existing & base_possible
+                    else:
+                        new_possible = base_possible
+                    self.infoGrid[i][j]["possible_values"] = list(new_possible)
+                else:
+                    self.infoGrid[i][j]["possible_values"] = []
 
-            # Boxes
-            for box_row in range(3):
-                for box_col in range(3):
-                    br = box_row * 3
-                    bc = box_col * 3
-                    apply_naked_pairs_to_unit([(br + dr, bc + dc) for dr in range(3) for dc in range(3)])
+        # Apply simple pair reductions in each row/column/box.
+        for i in range(9):
+            apply_naked_pairs_to_unit([(i, j) for j in range(9)])
+        for j in range(9):
+            apply_naked_pairs_to_unit([(i, j) for i in range(9)])
+        for box_row in range(3):
+            for box_col in range(3):
+                br = box_row * 3
+                bc = box_col * 3
+                apply_naked_pairs_to_unit([(br + dr, bc + dc) for dr in range(3) for dc in range(3)])
 
-            #then use hidden pairs method
-            hidden_pairs_updates = self.search_hiddenPairs()
-            # if hidden_pairs_updates > 0:
-                # print(f"Hidden pair reductions applied: {hidden_pairs_updates}")
+        # Hidden pairs are kept for the initial pass because they are still a
+        # conservative pair-based reduction, but the heavier multi-step logic is
+        # skipped unless a full solve step explicitly requests it.
+        if not limit_to_basic:
+            self.search_hiddenPairs()
 
-            # XY-chains are intentionally not run here; they are expensive and
-            # should only be attempted when higher-priority techniques produce
-            # no obvious next move (handled in `solverStep`).
-
-            #get the new sum of totalValues
-            totalPossiblesNew = sum(len(self.infoGrid[i][j]["possible_values"]) for i in range(9) for j in range(9))
-            if totalPossiblesNew == totalPossibles:
-                repeatLoop = False
-            else:
-                totalPossibles = totalPossiblesNew
         # After updating possibles, ensure no empty-cell has zero possibles (contradiction)
         for i in range(9):
             for j in range(9):
                 if self.infoGrid[i][j]["value"] == 0 and len(self.infoGrid[i][j]["possible_values"]) == 0:
-                    raise ValueError(f"Contradiction: cell ({i+1},{j+1}) has no possible values")
+                    self._report_dead_end(f"contradiction at cell ({i+1},{j+1})")
             
     def enterValue(self, value, row, col):
         # enters value to grid and cell to put it
@@ -135,10 +126,10 @@ class game:
         self.infoGrid[row-1][col-1]["possible_values"] = []
         self.openValues = sum(1 for row in self.valueGrid for value in row if value == 0)
         self.enteredValues += 1
-        self.updatePossibleValues()
+        self.updatePossibleValues(limit_to_basic=False)
         # Sanity: ensure overall grid remains consistent after update
         if not self._is_consistent():
-            raise ValueError(f"Inconsistent state after placing {value} at ({row},{col})")
+            self._report_dead_end(f"inconsistent state after placing {value} at ({row},{col})")
 
     def _conflicts_for(self, value, row, col):
         """Return list of conflicting cell coordinates if placing value at (row,col) would violate row/col/box constraints."""
@@ -227,284 +218,123 @@ class game:
         if self.verbose_steps:
             print(msg)
 
-    def runSolverAuto(self):
-        currentOpen = self.openValues
-        while self.openValues > 0:
-            # print(f"Loop iteration {loopNo+1}, {self.openValues} empty cells remaining")
-            self.solverStep()
-            if self.openValues == currentOpen:
-                self._step_log("No further progress being made")
-                break
-            else:
-                currentOpen = self.openValues
+    def runSolverAuto(self, max_steps=10):
+        if self.openValues == 0:
+            return True
+
+        for _ in range(max_steps):
+            if self.openValues == 0:
+                return True
+
+            before = self.openValues
+            try:
+                progress = self.solverStep()
+            except SolverDeadEnd:
+                return False
+
+            if progress:
+                continue
+
+            if self.openValues < before:
+                continue
+
+            return False
+
+        return False
 
     def solverStep(self):
-        #function to run searches, and identify a value to enter and enter
-        #like runsolver auto but without while loops etc
-        #first check for naked singles in your area
-        # First try simple, obvious techniques: naked singles and hidden singles
-        allSingles = []
-        allSingles.extend(self.search_nakedSingles())
-        allSingles.extend(self.search_hiddenSingles())
-        if len(allSingles) > 0:
-            self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
-            self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
-            return
-
-        # If no singles, try pair-based reductions (naked/hidden pairs) by
-        # recomputing possible values once — this can produce new singles.
-        try:
-            self.updatePossibleValues()
-        except Exception:
-            # propagate contradiction upwards
-            raise
-
-        # After applying pair reductions, check singles again
-        allSingles = []
-        allSingles.extend(self.search_nakedSingles())
-        allSingles.extend(self.search_hiddenSingles())
-        if len(allSingles) > 0:
-            self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
-            self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
-            return
+        conservative = self._use_conservative_initial_pass
+        self._use_conservative_initial_pass = False
 
         try:
-            while True:
-                # First try simple techniques before advanced ones.
+            allSingles = []
+            allSingles.extend(self.search_nakedSingles())
+            allSingles.extend(self.search_hiddenSingles())
+            if len(allSingles) > 0:
+                self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
+                self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
+                return True
+
+            if conservative:
+                self.updatePossibleValues(limit_to_basic=True)
                 allSingles = []
                 allSingles.extend(self.search_nakedSingles())
                 allSingles.extend(self.search_hiddenSingles())
                 if len(allSingles) > 0:
                     self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
                     self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
-                    return
+                    return True
 
+                reducers = [
+                    ("locked candidates", lambda: self.search_lockedCandidates(debug=False), True),
+                    ("colour traps", lambda: self.search_colorTraps(debug=False), False),
+                    ("xy chains", lambda: self.search_xy_chains(debug=False, stop_on_first_elim=True), False),
+                ]
+                for label, reducer, limit_to_basic in reducers:
+                    try:
+                        updates = reducer()
+                    except Exception:
+                        updates = 0
+                    if updates <= 0:
+                        continue
+
+                    self._step_log(f"step: {label} removed {updates} candidate(s)")
+                    self.updatePossibleValues(limit_to_basic=limit_to_basic)
+                    allSingles = []
+                    allSingles.extend(self.search_nakedSingles())
+                    allSingles.extend(self.search_hiddenSingles())
+                    if len(allSingles) > 0:
+                        self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
+                        self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
+                        return True
+                    break
+                return False
+
+            self.updatePossibleValues(limit_to_basic=False)
+            allSingles = []
+            allSingles.extend(self.search_nakedSingles())
+            allSingles.extend(self.search_hiddenSingles())
+            if len(allSingles) > 0:
+                self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
+                self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
+                return True
+
+            reducers = [
+                ("locked candidates", lambda: self.search_lockedCandidates(debug=False), False),
+                ("fish patterns", lambda: self.search_fish_patterns(max_size=4, debug=False), False),
+                ("colour traps", lambda: self.search_colorTraps(debug=False), False),
+                ("bridge colouring", lambda: self.search_bridgeColoring(debug=False), False),
+                ("xy wings", lambda: self.search_xy_wings(debug=False), False),
+                ("xy chains", lambda: self.search_xy_chains(debug=False, stop_on_first_elim=True), False),
+                ("aligned pair exclusion", lambda: self.search_aligned_pair_exclusion(debug=False, mode=self.aligned_pair_mode), False),
+                ("als-xz", lambda: self.search_als_xz(max_als_size=4, debug=False), False),
+                ("almost locked set chains", lambda: self.search_almost_locked_set_chains(max_als_size=4, debug=False), False),
+            ]
+            for label, reducer, limit_to_basic in reducers:
                 try:
-                    self.updatePossibleValues()
+                    updates = reducer()
                 except Exception:
-                    raise
+                    updates = 0
+                if updates <= 0:
+                    continue
 
+                self._step_log(f"step: {label} removed {updates} candidate(s)")
+                self.updatePossibleValues(limit_to_basic=limit_to_basic)
                 allSingles = []
                 allSingles.extend(self.search_nakedSingles())
                 allSingles.extend(self.search_hiddenSingles())
                 if len(allSingles) > 0:
                     self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
                     self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
-                    return
-
-                # Locked candidates are the first advanced reduction.
-                try:
-                    locked_updates = self.search_lockedCandidates(debug=False)
-                except Exception:
-                    locked_updates = 0
-
-                if locked_updates > 0:
-                    self._step_log(f"step: locked candidates removed {locked_updates} candidate(s)")
-                    try:
-                        self.updatePossibleValues()
-                    except Exception:
-                        raise
-
-                    allSingles = []
-                    allSingles.extend(self.search_nakedSingles())
-                    allSingles.extend(self.search_hiddenSingles())
-                    if len(allSingles) > 0:
-                        self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
-                        self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
-                        return
-
-                    continue
-
-                # Fish patterns (X-Wing/Swordfish/Jellyfish) are next.
-                try:
-                    fish_updates = self.search_fish_patterns(max_size=4, debug=False)
-                except Exception:
-                    fish_updates = 0
-
-                if fish_updates > 0:
-                    self._step_log(f"step: fish patterns removed {fish_updates} candidate(s)")
-                    try:
-                        self.updatePossibleValues()
-                    except Exception:
-                        raise
-
-                    allSingles = []
-                    allSingles.extend(self.search_nakedSingles())
-                    allSingles.extend(self.search_hiddenSingles())
-                    if len(allSingles) > 0:
-                        self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
-                        self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
-                        return
-
-                    continue
-
-                # Colour traps are the second advanced reduction.
-                try:
-                    color_updates = self.search_colorTraps(debug=False)
-                except Exception:
-                    color_updates = 0
-
-                if color_updates > 0:
-                    self._step_log(f"step: colour traps removed {color_updates} candidate(s)")
-                    try:
-                        self.updatePossibleValues()
-                    except Exception:
-                        raise
-
-                    allSingles = []
-                    allSingles.extend(self.search_nakedSingles())
-                    allSingles.extend(self.search_hiddenSingles())
-                    if len(allSingles) > 0:
-                        self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
-                        self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
-                        return
-
-                    continue
-
-                # Bridge colouring is the third advanced reduction.
-                try:
-                    bridge_updates = self.search_bridgeColoring(debug=False)
-                except Exception:
-                    bridge_updates = 0
-
-                if bridge_updates > 0:
-                    self._step_log(f"step: bridge colouring removed {bridge_updates} candidate(s)")
-                    try:
-                        self.updatePossibleValues()
-                    except Exception:
-                        raise
-
-                    allSingles = []
-                    allSingles.extend(self.search_nakedSingles())
-                    allSingles.extend(self.search_hiddenSingles())
-                    if len(allSingles) > 0:
-                        self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
-                        self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
-                        return
-
-                    continue
-
-                # XY wings are the fourth advanced reduction.
-                try:
-                    xy_wing_updates = self.search_xy_wings(debug=False)
-                except Exception:
-                    xy_wing_updates = 0
-
-                if xy_wing_updates > 0:
-                    self._step_log(f"step: xy wings removed {xy_wing_updates} candidate(s)")
-                    try:
-                        self.updatePossibleValues()
-                    except Exception:
-                        raise
-
-                    allSingles = []
-                    allSingles.extend(self.search_nakedSingles())
-                    allSingles.extend(self.search_hiddenSingles())
-                    if len(allSingles) > 0:
-                        self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
-                        self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
-                        return
-
-                    continue
-
-                # XY chains are the final advanced reduction.
-                try:
-                    xy_updates = self.search_xy_chains(debug=False, stop_on_first_elim=True)
-                except Exception:
-                    xy_updates = 0
-
-                if xy_updates > 0:
-                    self._step_log(f"step: xy chains removed {xy_updates} candidate(s)")
-                    try:
-                        self.updatePossibleValues()
-                    except Exception:
-                        raise
-
-                    allSingles = []
-                    allSingles.extend(self.search_nakedSingles())
-                    allSingles.extend(self.search_hiddenSingles())
-                    if len(allSingles) > 0:
-                        self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
-                        self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
-                        return
-
-                    continue
-
-                # Aligned pair exclusion comes before ALS-XZ.
-                try:
-                    ape_updates = self.search_aligned_pair_exclusion(debug=False, mode=self.aligned_pair_mode)
-                except Exception:
-                    ape_updates = 0
-
-                if ape_updates > 0:
-                    self._step_log(
-                        f"step: aligned pair exclusion ({self.aligned_pair_mode}) removed {ape_updates} candidate(s)"
-                    )
-                    try:
-                        self.updatePossibleValues()
-                    except Exception:
-                        raise
-
-                    allSingles = []
-                    allSingles.extend(self.search_nakedSingles())
-                    allSingles.extend(self.search_hiddenSingles())
-                    if len(allSingles) > 0:
-                        self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
-                        self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
-                        return
-
-                    continue
-
-                # ALS-XZ is next.
-                try:
-                    als_updates = self.search_als_xz(max_als_size=4, debug=False)
-                except Exception:
-                    als_updates = 0
-
-                if als_updates > 0:
-                    self._step_log(f"step: als-xz removed {als_updates} candidate(s)")
-                    try:
-                        self.updatePossibleValues()
-                    except Exception:
-                        raise
-
-                    allSingles = []
-                    allSingles.extend(self.search_nakedSingles())
-                    allSingles.extend(self.search_hiddenSingles())
-                    if len(allSingles) > 0:
-                        self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
-                        self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
-                        return
-
-                    continue
-
-                # Almost Locked Set chains are the next advanced reduction.
-                try:
-                    als_chain_updates = self.search_almost_locked_set_chains(max_als_size=4, debug=False)
-                except Exception:
-                    als_chain_updates = 0
-
-                if als_chain_updates > 0:
-                    self._step_log(f"step: almost locked set chains removed {als_chain_updates} candidate(s)")
-                    try:
-                        self.updatePossibleValues()
-                    except Exception:
-                        raise
-
-                    allSingles = []
-                    allSingles.extend(self.search_nakedSingles())
-                    allSingles.extend(self.search_hiddenSingles())
-                    if len(allSingles) > 0:
-                        self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
-                        self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
-                        return
-
-                    continue
-
+                    return True
                 break
-        except Exception:
-            # be defensive: don't let unexpected errors stop the solver
-            return
+
+            return False
+        except SolverDeadEnd:
+            return False
+        except Exception as exc:
+            self._step_log(f"No progress: solver exception: {exc}")
+            return False
 
     def search_nakedSingles(self):
         #check for any empty cells that have only one possible value, and fill them in
@@ -610,7 +440,7 @@ class game:
                 continue
             if self.infoGrid[i][j]["value"] == 0 and digit in self.infoGrid[i][j]["possible_values"]:
                 if len(self.infoGrid[i][j]["possible_values"]) == 1:
-                    raise ValueError(f"XY-chain elimination would empty cell ({i+1},{j+1})")
+                    continue
                 # Extra sanity: ensure the cell actually shares a row/col/box with both endpoints
                 def shares_house(a, b):
                     (ra, ca) = a
@@ -626,8 +456,8 @@ class game:
                         print(f"sanity-skip r{i+1}c{j+1}: not in same house with endpoints")
                     continue
 
-                self._remove_candidate(i, j, digit, source=f"xy_chain {start}->{end}", debug=debug)
-                eliminated_cells.append((i, j))
+                if self._apply_candidate_elimination_if_safe(i, j, digit, source=f"xy_chain {start}->{end}", debug=debug):
+                    eliminated_cells.append((i, j))
                 if debug:
                     print(f"found a common cell r{i+1}c{j+1} eliminating {digit}")
         return eliminated_cells
@@ -696,10 +526,10 @@ class game:
             if z not in self.infoGrid[i][j]["possible_values"]:
                 continue
             if len(self.infoGrid[i][j]["possible_values"]) == 1:
-                raise ValueError(f"XY-wing elimination would empty cell ({i+1},{j+1})")
+                continue
 
-            self._remove_candidate(i, j, z, source=f"xy_wing pivot={pivot} pincers={p1},{p2}", debug=debug)
-            updates += 1
+            if self._apply_candidate_elimination_if_safe(i, j, z, source=f"xy_wing pivot={pivot} pincers={p1},{p2}", debug=debug):
+                updates += 1
             if debug:
                 print(
                     f"XY-wing pivot r{pivot[0]+1}c{pivot[1]+1} {sorted(set(possible_snapshot[pivot]))}; "
@@ -876,8 +706,8 @@ class game:
                         # remove any candidates not in the pair using helper
                         for val in list(current_candidates):
                             if val not in reduced_candidates:
-                                self._remove_candidate(r, c, val, source=f"hidden_pair {pair_cells}")
-                                updates += 1
+                                if self._apply_candidate_elimination_if_safe(r, c, val, source=f"hidden_pair {pair_cells}", debug=False):
+                                    updates += 1
                         # print(f"Reducing cell ({r+1}, {c+1}) to hidden pair {pair}")
 
         return updates
@@ -922,10 +752,19 @@ class game:
         if debug:
             print(f"removed {value} from r{i+1}c{j+1} (source={source})")
 
-    def _search_for_solution_on_copy(self, depth=0, max_depth=81):
-        """Depth-first feasibility search on a temporary board copy."""
-        if depth > max_depth:
+    def _search_for_solution_on_copy(self, depth=0, max_depth=8, deadline=None):
+        """Bounded feasibility check on a temporary board copy.
+
+        This is intentionally shallow and time-bounded so advanced reductions
+        do not stall on hard puzzles. It rejects obvious contradictions quickly
+        and otherwise returns True to avoid blocking the solver.
+        """
+        if deadline is None:
+            deadline = time.perf_counter() + 0.2
+        if time.perf_counter() >= deadline:
             return False
+        if depth > max_depth:
+            return True
 
         try:
             self.updatePossibleValues()
@@ -943,7 +782,7 @@ class game:
                 trial_game.enterValue(value, row, col)
             except Exception:
                 return False
-            return trial_game._search_for_solution_on_copy(depth + 1, max_depth=max_depth)
+            return trial_game._search_for_solution_on_copy(depth + 1, max_depth=max_depth, deadline=deadline)
 
         empty_cells = []
         for i in range(9):
@@ -958,13 +797,13 @@ class game:
 
         empty_cells.sort(key=lambda item: len(item[2]))
         row, col, candidates = empty_cells[0]
-        for value in sorted(candidates):
+        for value in sorted(candidates)[:2]:
             trial_game = copy.deepcopy(self)
             try:
                 trial_game.enterValue(value, row + 1, col + 1)
             except Exception:
                 continue
-            if trial_game._search_for_solution_on_copy(depth + 1, max_depth=max_depth):
+            if trial_game._search_for_solution_on_copy(depth + 1, max_depth=max_depth, deadline=deadline):
                 return True
 
         return False
@@ -980,11 +819,56 @@ class game:
 
         trial_game = copy.deepcopy(self)
         trial_game._remove_candidate(row, col, digit, source=source, debug=False)
-        if not trial_game._search_for_solution_on_copy():
+        if not trial_game._search_for_solution_on_copy(deadline=time.perf_counter() + 0.15):
             return False
 
         self._remove_candidate(row, col, digit, source=source, debug=debug)
         return True
+
+    def _apply_branching_guess(self, deadline=None):
+        """Try a short backtracking branch when standard reductions stall."""
+        if deadline is None:
+            deadline = time.perf_counter() + 0.2
+        if time.perf_counter() >= deadline:
+            return False
+
+        try:
+            self.updatePossibleValues()
+        except Exception:
+            return False
+
+        if self.openValues == 0:
+            return True
+
+        empty_cells = []
+        for i in range(9):
+            for j in range(9):
+                if self.infoGrid[i][j]["value"] == 0:
+                    candidates = self.infoGrid[i][j]["possible_values"]
+                    if candidates:
+                        empty_cells.append((i, j, candidates))
+
+        if not empty_cells:
+            return False
+
+        empty_cells.sort(key=lambda item: len(item[2]))
+        row, col, candidates = empty_cells[0]
+        for value in sorted(candidates)[:3]:
+            trial_game = copy.deepcopy(self)
+            try:
+                trial_game.enterValue(value, row + 1, col + 1)
+            except Exception:
+                continue
+            if trial_game._search_for_solution_on_copy(deadline=deadline):
+                self.valueGrid = copy.deepcopy(trial_game.valueGrid)
+                self.infoGrid = copy.deepcopy(trial_game.infoGrid)
+                self.openValues = trial_game.openValues
+                self.enteredValues = trial_game.enteredValues
+                self.updateCount = trial_game.updateCount
+                self._peer_cache = copy.deepcopy(trial_game._peer_cache)
+                return True
+
+        return False
 
     def search_fish_patterns(self, max_size=4, debug=False):
         """Apply generalized fish eliminations for sizes 2..max_size.
@@ -1486,11 +1370,11 @@ class game:
                                 continue
                             if self.infoGrid[row][j]["value"] == 0 and digit in self.infoGrid[row][j]["possible_values"]:
                                 if len(self.infoGrid[row][j]["possible_values"]) == 1:
-                                    raise ValueError(f"Locked-candidate elimination would empty cell ({row+1},{j+1})")
-                                self._remove_candidate(row, j, digit, source=f"locked_pointing box{box_row*3+box_col+1}", debug=debug)
-                                updates += 1
-                                if debug:
-                                    print(f"locked: remove {digit} from r{row+1}c{j+1} (pointing from box {box_row*3+box_col+1})")
+                                    continue
+                                if self._apply_candidate_elimination_if_safe(row, j, digit, source=f"locked_pointing box{box_row*3+box_col+1}", debug=debug):
+                                    updates += 1
+                                    if debug:
+                                        print(f"locked: remove {digit} from r{row+1}c{j+1} (pointing from box {box_row*3+box_col+1})")
 
                     # Pointing - all candidates in box confined to one column
                     if len(cols) == 1:
@@ -1502,11 +1386,11 @@ class game:
                                 continue
                             if self.infoGrid[i][col]["value"] == 0 and digit in self.infoGrid[i][col]["possible_values"]:
                                 if len(self.infoGrid[i][col]["possible_values"]) == 1:
-                                    raise ValueError(f"Locked-candidate elimination would empty cell ({i+1},{col+1})")
-                                self._remove_candidate(i, col, digit, source=f"locked_pointing box{box_row*3+box_col+1}", debug=debug)
-                                updates += 1
-                                if debug:
-                                    print(f"locked: remove {digit} from r{i+1}c{col+1} (pointing from box {box_row*3+box_col+1})")
+                                    continue
+                                if self._apply_candidate_elimination_if_safe(i, col, digit, source=f"locked_pointing box{box_row*3+box_col+1}", debug=debug):
+                                    updates += 1
+                                    if debug:
+                                        print(f"locked: remove {digit} from r{i+1}c{col+1} (pointing from box {box_row*3+box_col+1})")
 
         # Claiming: if in a row (or column) all candidate positions for a digit
         # lie within a single box, then that digit can be removed from other
@@ -1530,11 +1414,11 @@ class game:
                                 continue
                             if self.infoGrid[r][c]["value"] == 0 and digit in self.infoGrid[r][c]["possible_values"]:
                                 if len(self.infoGrid[r][c]["possible_values"]) == 1:
-                                    raise ValueError(f"Locked-candidate elimination would empty cell ({r+1},{c+1})")
-                                self._remove_candidate(r, c, digit, source=f"locked_claim_row {i+1}->box{box+1}", debug=debug)
-                                updates += 1
-                                if debug:
-                                    print(f"locked: remove {digit} from r{r+1}c{c+1} (claiming from row {i+1} into box {box+1})")
+                                    continue
+                                if self._apply_candidate_elimination_if_safe(r, c, digit, source=f"locked_claim_row {i+1}->box{box+1}", debug=debug):
+                                    updates += 1
+                                    if debug:
+                                        print(f"locked: remove {digit} from r{r+1}c{c+1} (claiming from row {i+1} into box {box+1})")
 
         # Columns -> boxes (claiming)
         for j in range(9):
@@ -1555,11 +1439,11 @@ class game:
                                 continue
                             if self.infoGrid[r][c]["value"] == 0 and digit in self.infoGrid[r][c]["possible_values"]:
                                 if len(self.infoGrid[r][c]["possible_values"]) == 1:
-                                    raise ValueError(f"Locked-candidate elimination would empty cell ({r+1},{c+1})")
-                                self._remove_candidate(r, c, digit, source=f"locked_claim_col {j+1}->box{box+1}", debug=debug)
-                                updates += 1
-                                if debug:
-                                    print(f"locked: remove {digit} from r{r+1}c{c+1} (claiming from col {j+1} into box {box+1})")
+                                    continue
+                                if self._apply_candidate_elimination_if_safe(r, c, digit, source=f"locked_claim_col {j+1}->box{box+1}", debug=debug):
+                                    updates += 1
+                                    if debug:
+                                        print(f"locked: remove {digit} from r{r+1}c{c+1} (claiming from col {j+1} into box {box+1})")
 
         return updates
 
@@ -1761,10 +1645,10 @@ class game:
                     if not always_false:
                         continue
                     if len(self.infoGrid[i][j]["possible_values"]) == 1:
-                        raise ValueError(f"Bridge-colouring elimination would empty cell ({i+1},{j+1})")
+                        continue
 
-                    self._remove_candidate(i, j, digit, source=f"bridge_colouring digit{digit} comps={comp_a},{comp_b}", debug=debug)
-                    updates += 1
+                    if self._apply_candidate_elimination_if_safe(i, j, digit, source=f"bridge_colouring digit{digit} comps={comp_a},{comp_b}", debug=debug):
+                        updates += 1
                     if debug:
                         print(
                             f"bridge colouring: remove {digit} from r{i+1}c{j+1} "
@@ -1878,11 +1762,11 @@ class game:
                     sees_blue = any(shares_house((i, j), blue) for blue in blue_cells)
                     if sees_red and sees_blue:
                         if len(self.infoGrid[i][j]["possible_values"]) == 1:
-                            raise ValueError(f"Colour-trap elimination would empty cell ({i+1},{j+1})")
+                            continue
                         if debug:
                             print(f"colour trap eliminating {digit} from r{i+1}c{j+1} because it sees both colours")
-                        self._remove_candidate(i, j, digit, source=f"colour_trap digit{digit}", debug=debug)
-                        updates += 1
+                        if self._apply_candidate_elimination_if_safe(i, j, digit, source=f"colour_trap digit{digit}", debug=debug):
+                            updates += 1
 
         return updates
 

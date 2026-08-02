@@ -42,6 +42,9 @@ class Visualiser(tk.Tk):
         self.last_value_changed_cells = []
         self.last_candidate_changed_cells = []
         self.show_possibles = False
+        self._solver_thread_running = False
+        self._busy_working = False
+        self._main_thread = threading.current_thread()
 
         # Frames
         left = tk.Frame(self)
@@ -121,11 +124,7 @@ class Visualiser(tk.Tk):
         # Polling
         self.after(100, self.poll_stdout)
 
-    def new_game(self):
-        if game is None:
-            self.log_write('solverClass.Game not available')
-            return
-
+    def _reset_board_display(self):
         self.last_grid = None
         self.last_possibles = None
         self.last_value_changed_cells = []
@@ -136,14 +135,50 @@ class Visualiser(tk.Tk):
             for c in range(9):
                 self.cells[r][c]['text'] = ''
                 self.cells[r][c]['font'] = ('Helvetica', 16)
+                self.cells[r][c]['bg'] = self.default_bg
 
-        try:
-            self.game = game(gridStr=self.gridStr, aligned_pair_mode='auto')
-            self.update_grid()
-            self.log_write('New game created')
-            self.log_write(self.cells[0][0])
-        except Exception as e:
-            self.log_write(f'Error creating game: {e}')
+    def new_game(self):
+        if game is None:
+            self.log_write('solverClass.Game not available')
+            return
+        if self._busy_working:
+            return
+
+        self._busy_working = True
+        self._reset_board_display()
+        self.game = None
+        self.log_write('Creating new game...')
+
+        self._set_placeholder_board()
+
+        def worker():
+            try:
+                created_game = game(gridStr=self.gridStr, aligned_pair_mode='auto')
+            except Exception as e:
+                self.after(0, lambda: self._finish_new_game_error(e))
+            else:
+                self.after(0, lambda: self._finish_new_game(created_game))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _set_placeholder_board(self):
+        self.game = type('PlaceholderGame', (), {
+            'valueGrid': [[0 for _ in range(9)] for _ in range(9)],
+            'infoGrid': None,
+            'openValues': 81,
+        })()
+        self.refresh_grid()
+
+    def _finish_new_game(self, created_game):
+        self._busy_working = False
+        self.game = created_game
+        self.refresh_grid()
+        self.log_write('New game created')
+
+    def _finish_new_game_error(self, exc):
+        self._busy_working = False
+        self.game = None
+        self.log_write(f'Error creating game: {exc}')
 
     def run_solver(self):
         if self.game is None:
@@ -186,6 +221,10 @@ class Visualiser(tk.Tk):
         self.after(100, self.poll_stdout)
 
     def log_write(self, msg):
+        if threading.current_thread() is not self._main_thread:
+            self.after(0, lambda: self.log_write(msg))
+            return
+
         self.log.configure(state='normal')
         self.log.insert(tk.END, str(msg))
         if not str(msg).endswith('\n'):
@@ -308,19 +347,35 @@ class Visualiser(tk.Tk):
             else:
                 self.log_write('No solverStep method on Game')
         except Exception as e:
-            self.stdout_q.put(f'Exception in solver step: {e}\n')
+            try:
+                self.stdout_q.put(f'Exception in solver step: {e}\n')
+            except Exception:
+                pass
         finally:
-            sys.stdout = old_stdout
+            try:
+                sys.stdout = old_stdout
+            except Exception:
+                pass
 
     def update_grid(self):
         if not self.game:
             return
-        # Run the solver step synchronously for Step Update, then refresh.
-        self._step_solver()
-        self.refresh_grid()
+        if self._solver_thread_running:
+            return
+
+        self._solver_thread_running = True
+
+        def worker():
+            try:
+                self._step_solver()
+            finally:
+                self._solver_thread_running = False
+                self.after(0, self.refresh_grid)
+
+        threading.Thread(target=worker, daemon=True).start()
 
 
 if __name__ == '__main__':
-    puzzleStr = '.7.16....4....7........8..2..9...2.52..9..1.....5.36..6..2..8..91......3..7.....6'
+    puzzleStr = '..7.....34...6..12.....37..1.8.57.......8..6......21...........6...459....9....87'
     app = Visualiser(gridStr=puzzleStr)
     app.mainloop()
