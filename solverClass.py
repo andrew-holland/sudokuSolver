@@ -1,7 +1,13 @@
+from itertools import combinations
+import copy
+
 class game:
-    def __init__(self, gridStr, verbose_steps=True):
+    def __init__(self, gridStr, verbose_steps=True, aligned_pair_mode="auto"):
         self.valueGridStr = gridStr
         self.verbose_steps = verbose_steps
+        if aligned_pair_mode not in {"local", "trial", "auto"}:
+            raise ValueError("aligned_pair_mode must be 'local', 'trial', or 'auto'")
+        self.aligned_pair_mode = aligned_pair_mode
         self.valueGrid = [
             [0 if char == '.' else int(char) for char in self.valueGridStr[row_index:row_index + 9]]
             for row_index in range(0, len(self.valueGridStr), 9)
@@ -11,6 +17,7 @@ class game:
         self.infoGrid = [[{} for _ in range(9)] for _ in range(9)]
         self.enteredValues = 0
         self.updateCount = 0
+        self._peer_cache = {}
         # print(f"There are {self.openValues} empty cells to be solved")
 
         for i in range(len(self.infoGrid)):
@@ -210,8 +217,11 @@ class game:
                     row_str.append('|')
             print(' '.join(row_str))
 
-    def getStr(self):
-        return ''.join(str(val) if val != 0 else '.' for row in self.valueGrid for val in row)
+    def getStr(self, with_dots=True):
+        if with_dots:
+            return ''.join(str(val) if val != 0 else '.' for row in self.valueGrid for val in row)
+        else:
+            return ''.join(str(val) if val != 0 else '0' for row in self.valueGrid for val in row)
 
     def _step_log(self, msg):
         if self.verbose_steps:
@@ -290,6 +300,29 @@ class game:
 
                 if locked_updates > 0:
                     self._step_log(f"step: locked candidates removed {locked_updates} candidate(s)")
+                    try:
+                        self.updatePossibleValues()
+                    except Exception:
+                        raise
+
+                    allSingles = []
+                    allSingles.extend(self.search_nakedSingles())
+                    allSingles.extend(self.search_hiddenSingles())
+                    if len(allSingles) > 0:
+                        self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
+                        self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
+                        return
+
+                    continue
+
+                # Fish patterns (X-Wing/Swordfish/Jellyfish) are next.
+                try:
+                    fish_updates = self.search_fish_patterns(max_size=4, debug=False)
+                except Exception:
+                    fish_updates = 0
+
+                if fish_updates > 0:
+                    self._step_log(f"step: fish patterns removed {fish_updates} candidate(s)")
                     try:
                         self.updatePossibleValues()
                     except Exception:
@@ -397,6 +430,77 @@ class game:
 
                     continue
 
+                # Aligned pair exclusion comes before ALS-XZ.
+                try:
+                    ape_updates = self.search_aligned_pair_exclusion(debug=False, mode=self.aligned_pair_mode)
+                except Exception:
+                    ape_updates = 0
+
+                if ape_updates > 0:
+                    self._step_log(
+                        f"step: aligned pair exclusion ({self.aligned_pair_mode}) removed {ape_updates} candidate(s)"
+                    )
+                    try:
+                        self.updatePossibleValues()
+                    except Exception:
+                        raise
+
+                    allSingles = []
+                    allSingles.extend(self.search_nakedSingles())
+                    allSingles.extend(self.search_hiddenSingles())
+                    if len(allSingles) > 0:
+                        self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
+                        self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
+                        return
+
+                    continue
+
+                # ALS-XZ is next.
+                try:
+                    als_updates = self.search_als_xz(max_als_size=4, debug=False)
+                except Exception:
+                    als_updates = 0
+
+                if als_updates > 0:
+                    self._step_log(f"step: als-xz removed {als_updates} candidate(s)")
+                    try:
+                        self.updatePossibleValues()
+                    except Exception:
+                        raise
+
+                    allSingles = []
+                    allSingles.extend(self.search_nakedSingles())
+                    allSingles.extend(self.search_hiddenSingles())
+                    if len(allSingles) > 0:
+                        self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
+                        self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
+                        return
+
+                    continue
+
+                # Almost Locked Set chains are the next advanced reduction.
+                try:
+                    als_chain_updates = self.search_almost_locked_set_chains(max_als_size=4, debug=False)
+                except Exception:
+                    als_chain_updates = 0
+
+                if als_chain_updates > 0:
+                    self._step_log(f"step: almost locked set chains removed {als_chain_updates} candidate(s)")
+                    try:
+                        self.updatePossibleValues()
+                    except Exception:
+                        raise
+
+                    allSingles = []
+                    allSingles.extend(self.search_nakedSingles())
+                    allSingles.extend(self.search_hiddenSingles())
+                    if len(allSingles) > 0:
+                        self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
+                        self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
+                        return
+
+                    continue
+
                 break
         except Exception:
             # be defensive: don't let unexpected errors stop the solver
@@ -467,6 +571,10 @@ class game:
         return hidden_singles_found
 
     def _get_peers(self, row, col):
+        cache_key = (row, col)
+        if cache_key in self._peer_cache:
+            return self._peer_cache[cache_key]
+
         peers = {(row, j) for j in range(9) if j != col}
         peers |= {(i, col) for i in range(9) if i != row}
         start_row = (row // 3) * 3
@@ -478,6 +586,7 @@ class game:
             if not (dr == 0 and dc == 0)
         }
         peers.discard((row, col))
+        self._peer_cache[cache_key] = peers
         return peers
 
     def _eliminate_xy_chain_candidate(self, start, end, digit, debug=False):
@@ -812,6 +921,535 @@ class game:
         cell["possible_values"].remove(value)
         if debug:
             print(f"removed {value} from r{i+1}c{j+1} (source={source})")
+
+    def _search_for_solution_on_copy(self, depth=0, max_depth=81):
+        """Depth-first feasibility search on a temporary board copy."""
+        if depth > max_depth:
+            return False
+
+        try:
+            self.updatePossibleValues()
+        except Exception:
+            return False
+
+        if self.openValues == 0:
+            return True
+
+        singles = self.search_nakedSingles() + self.search_hiddenSingles()
+        if singles:
+            value, row, col, _ = singles[0]
+            trial_game = copy.deepcopy(self)
+            try:
+                trial_game.enterValue(value, row, col)
+            except Exception:
+                return False
+            return trial_game._search_for_solution_on_copy(depth + 1, max_depth=max_depth)
+
+        empty_cells = []
+        for i in range(9):
+            for j in range(9):
+                if self.infoGrid[i][j]["value"] == 0:
+                    candidates = self.infoGrid[i][j]["possible_values"]
+                    if candidates:
+                        empty_cells.append((i, j, candidates))
+
+        if not empty_cells:
+            return False
+
+        empty_cells.sort(key=lambda item: len(item[2]))
+        row, col, candidates = empty_cells[0]
+        for value in sorted(candidates):
+            trial_game = copy.deepcopy(self)
+            try:
+                trial_game.enterValue(value, row + 1, col + 1)
+            except Exception:
+                continue
+            if trial_game._search_for_solution_on_copy(depth + 1, max_depth=max_depth):
+                return True
+
+        return False
+
+    def _apply_candidate_elimination_if_safe(self, row, col, digit, source=None, debug=False):
+        """Apply a candidate elimination only if the resulting board remains solvable."""
+        if self.infoGrid[row][col]["value"] != 0:
+            return False
+        if digit not in self.infoGrid[row][col]["possible_values"]:
+            return False
+        if len(self.infoGrid[row][col]["possible_values"]) <= 1:
+            return False
+
+        trial_game = copy.deepcopy(self)
+        trial_game._remove_candidate(row, col, digit, source=source, debug=False)
+        if not trial_game._search_for_solution_on_copy():
+            return False
+
+        self._remove_candidate(row, col, digit, source=source, debug=debug)
+        return True
+
+    def search_fish_patterns(self, max_size=4, debug=False):
+        """Apply generalized fish eliminations for sizes 2..max_size.
+
+        size=2 -> X-Wing, size=3 -> Swordfish, size=4 -> Jellyfish.
+        """
+        updates = 0
+        technique_names = {2: "x-wing", 3: "swordfish", 4: "jellyfish"}
+        planned_eliminations = {}
+
+        for digit in range(1, 10):
+            row_candidates = {
+                row: {
+                    col
+                    for col in range(9)
+                    if self.infoGrid[row][col]["value"] == 0
+                    and digit in self.infoGrid[row][col]["possible_values"]
+                }
+                for row in range(9)
+            }
+            col_candidates = {
+                col: {
+                    row
+                    for row in range(9)
+                    if self.infoGrid[row][col]["value"] == 0
+                    and digit in self.infoGrid[row][col]["possible_values"]
+                }
+                for col in range(9)
+            }
+
+            for size in range(2, max_size + 1):
+                # Row-based fish: choose base rows, cover columns.
+                row_bases = [row for row in range(9) if 2 <= len(row_candidates[row]) <= size]
+                for base_rows in combinations(row_bases, size):
+                    cover_cols = set()
+                    for row in base_rows:
+                        cover_cols |= row_candidates[row]
+                    if len(cover_cols) != size:
+                        continue
+
+                    # Each cover column should participate in at least two base rows.
+                    col_hits = {col: 0 for col in cover_cols}
+                    for row in base_rows:
+                        for col in row_candidates[row]:
+                            if col in col_hits:
+                                col_hits[col] += 1
+                    if any(hit_count < 2 for hit_count in col_hits.values()):
+                        continue
+
+                    for col in cover_cols:
+                        for row in range(9):
+                            if row in base_rows:
+                                continue
+                            if self.infoGrid[row][col]["value"] != 0:
+                                continue
+                            if digit not in self.infoGrid[row][col]["possible_values"]:
+                                continue
+                            key = (row, col, digit)
+                            if key not in planned_eliminations:
+                                fish_name = technique_names.get(size, f"{size}-fish")
+                                planned_eliminations[key] = (
+                                    f"{fish_name} row-based digit {digit} "
+                                    f"bases={[r + 1 for r in base_rows]} covers={[c + 1 for c in sorted(cover_cols)]}"
+                                )
+
+                # Column-based fish: choose base columns, cover rows.
+                col_bases = [col for col in range(9) if 2 <= len(col_candidates[col]) <= size]
+                for base_cols in combinations(col_bases, size):
+                    cover_rows = set()
+                    for col in base_cols:
+                        cover_rows |= col_candidates[col]
+                    if len(cover_rows) != size:
+                        continue
+
+                    # Each cover row should participate in at least two base columns.
+                    row_hits = {row: 0 for row in cover_rows}
+                    for col in base_cols:
+                        for row in col_candidates[col]:
+                            if row in row_hits:
+                                row_hits[row] += 1
+                    if any(hit_count < 2 for hit_count in row_hits.values()):
+                        continue
+
+                    for row in cover_rows:
+                        for col in range(9):
+                            if col in base_cols:
+                                continue
+                            if self.infoGrid[row][col]["value"] != 0:
+                                continue
+                            if digit not in self.infoGrid[row][col]["possible_values"]:
+                                continue
+                            key = (row, col, digit)
+                            if key not in planned_eliminations:
+                                fish_name = technique_names.get(size, f"{size}-fish")
+                                planned_eliminations[key] = (
+                                    f"{fish_name} col-based digit {digit} "
+                                    f"bases={[c + 1 for c in base_cols]} covers={[r + 1 for r in sorted(cover_rows)]}"
+                                )
+
+        for (row, col, digit), source in sorted(planned_eliminations.items()):
+            if self._apply_candidate_elimination_if_safe(row, col, digit, source=source, debug=debug):
+                updates += 1
+                if debug:
+                    print(f"fish: remove {digit} from r{row+1}c{col+1} ({source})")
+
+        return updates
+
+    def _build_house_based_als(self, max_als_size=4):
+        """Build ALS candidates from row/column/box subsets.
+
+        An ALS has n cells with exactly n+1 distinct candidates across them.
+        """
+        als_by_cells = {}
+
+        houses = []
+        # Rows
+        for i in range(9):
+            houses.append([(i, j) for j in range(9)])
+        # Columns
+        for j in range(9):
+            houses.append([(i, j) for i in range(9)])
+        # Boxes
+        for br in range(0, 9, 3):
+            for bc in range(0, 9, 3):
+                houses.append([(br + dr, bc + dc) for dr in range(3) for dc in range(3)])
+
+        for house_cells in houses:
+            candidates_in_house = [
+                cell
+                for cell in house_cells
+                if self.infoGrid[cell[0]][cell[1]]["value"] == 0
+                and len(self.infoGrid[cell[0]][cell[1]]["possible_values"]) >= 2
+            ]
+
+            if len(candidates_in_house) < 2:
+                continue
+
+            max_size_here = min(max_als_size, len(candidates_in_house))
+            for size in range(2, max_size_here + 1):
+                for subset in combinations(candidates_in_house, size):
+                    union_digits = set()
+                    for (r, c) in subset:
+                        union_digits |= set(self.infoGrid[r][c]["possible_values"])
+
+                    if len(union_digits) != size + 1:
+                        continue
+
+                    key = tuple(sorted(subset))
+                    if key in als_by_cells:
+                        continue
+
+                    digit_cells = {digit: set() for digit in union_digits}
+                    for (r, c) in subset:
+                        for digit in self.infoGrid[r][c]["possible_values"]:
+                            if digit in digit_cells:
+                                digit_cells[digit].add((r, c))
+
+                    als_by_cells[key] = {
+                        "cells": key,
+                        "digits": set(union_digits),
+                        "digit_cells": digit_cells,
+                    }
+
+        return list(als_by_cells.values())
+
+    def search_als_xz(self, max_als_size=4, debug=False):
+        """Apply ALS-XZ eliminations using house-based ALS generation."""
+        return self.search_almost_locked_sets(max_als_size=max_als_size, debug=debug)
+
+    def search_almost_locked_sets(self, max_als_size=4, debug=False):
+        """Apply ALS-XZ eliminations using house-based ALS generation."""
+        updates = 0
+        planned_eliminations = {}
+        all_als = self._build_house_based_als(max_als_size=max_als_size)
+
+        if len(all_als) < 2:
+            return 0
+
+        def shares_house(a, b):
+            ra, ca = a
+            rb, cb = b
+            if ra == rb or ca == cb:
+                return True
+            return self.infoGrid[ra][ca]["box"] == self.infoGrid[rb][cb]["box"]
+
+        for idx in range(len(all_als)):
+            als_a = all_als[idx]
+            cells_a = set(als_a["cells"])
+            for jdx in range(idx + 1, len(all_als)):
+                als_b = all_als[jdx]
+                cells_b = set(als_b["cells"])
+
+                if cells_a & cells_b:
+                    continue
+
+                common_digits = als_a["digits"] & als_b["digits"]
+                if len(common_digits) < 2:
+                    continue
+
+                for x_digit in common_digits:
+                    x_cells_a = als_a["digit_cells"].get(x_digit, set())
+                    x_cells_b = als_b["digit_cells"].get(x_digit, set())
+                    if not x_cells_a or not x_cells_b:
+                        continue
+
+                    # x is an RCC if every x in ALS-A sees every x in ALS-B.
+                    is_rcc = True
+                    for a_cell in x_cells_a:
+                        for b_cell in x_cells_b:
+                            if not shares_house(a_cell, b_cell):
+                                is_rcc = False
+                                break
+                        if not is_rcc:
+                            break
+                    if not is_rcc:
+                        continue
+
+                    for z_digit in (common_digits - {x_digit}):
+                        z_cells_a = als_a["digit_cells"].get(z_digit, set())
+                        z_cells_b = als_b["digit_cells"].get(z_digit, set())
+                        if not z_cells_a or not z_cells_b:
+                            continue
+
+                        for row in range(9):
+                            for col in range(9):
+                                cell = (row, col)
+                                if cell in cells_a or cell in cells_b:
+                                    continue
+                                if self.infoGrid[row][col]["value"] != 0:
+                                    continue
+                                if z_digit not in self.infoGrid[row][col]["possible_values"]:
+                                    continue
+
+                                sees_all_a = all(shares_house(cell, z_cell) for z_cell in z_cells_a)
+                                if not sees_all_a:
+                                    continue
+
+                                sees_all_b = all(shares_house(cell, z_cell) for z_cell in z_cells_b)
+                                if not sees_all_b:
+                                    continue
+
+                                key = (row, col, z_digit)
+                                if key not in planned_eliminations:
+                                    source = (
+                                        f"als-xz rcc={x_digit} z={z_digit} "
+                                        f"A={[f'r{r+1}c{c+1}' for (r, c) in als_a['cells']]} "
+                                        f"B={[f'r{r+1}c{c+1}' for (r, c) in als_b['cells']]}"
+                                    )
+                                    planned_eliminations[key] = source
+
+        for (row, col, digit), source in sorted(planned_eliminations.items()):
+            if self._apply_candidate_elimination_if_safe(row, col, digit, source=source, debug=debug):
+                updates += 1
+                if debug:
+                    print(f"als: remove {digit} from r{row+1}c{col+1} ({source})")
+
+        return updates
+
+    def search_almost_locked_set_chains(self, max_als_size=4, debug=False):
+        """Apply a lightweight ALS-chain reduction.
+
+        This builds short ALS chains from pairs of ALSs that share one digit and
+        then removes candidates from cells that can see both ALS endpoints and
+        sit in the same house context as the chain.
+        """
+        updates = 0
+        planned_eliminations = {}
+        all_als = self._build_house_based_als(max_als_size=max_als_size)
+
+        def shares_house(a, b):
+            ra, ca = a
+            rb, cb = b
+            if ra == rb or ca == cb:
+                return True
+            return self.infoGrid[ra][ca]["box"] == self.infoGrid[rb][cb]["box"]
+
+        for idx in range(len(all_als)):
+            als_a = all_als[idx]
+            cells_a = set(als_a["cells"])
+            if len(als_a["cells"]) > 3:
+                continue
+            for jdx in range(idx + 1, len(all_als)):
+                als_b = all_als[jdx]
+                cells_b = set(als_b["cells"])
+                if len(als_b["cells"]) > 3:
+                    continue
+                if cells_a & cells_b:
+                    continue
+
+                shared_digits = als_a["digits"] & als_b["digits"]
+                if len(shared_digits) != 1:
+                    continue
+                link_digit = next(iter(shared_digits))
+
+                for candidate_digit in (als_a["digits"] | als_b["digits"]) - {link_digit}:
+                    for row in range(9):
+                        for col in range(9):
+                            cell = (row, col)
+                            if cell in cells_a or cell in cells_b:
+                                continue
+                            if self.infoGrid[row][col]["value"] != 0:
+                                continue
+                            if candidate_digit not in self.infoGrid[row][col]["possible_values"]:
+                                continue
+
+                            if not all(shares_house(cell, endpoint) for endpoint in cells_a):
+                                continue
+                            if not all(shares_house(cell, endpoint) for endpoint in cells_b):
+                                continue
+
+                            key = (row, col, candidate_digit)
+                            if key not in planned_eliminations:
+                                planned_eliminations[key] = (
+                                    f"als_chain link={link_digit} A={[f'r{r+1}c{c+1}' for (r, c) in als_a['cells']]} "
+                                    f"B={[f'r{r+1}c{c+1}' for (r, c) in als_b['cells']] }"
+                                )
+
+        for (row, col, digit), source in sorted(planned_eliminations.items()):
+            if self._apply_candidate_elimination_if_safe(row, col, digit, source=source, debug=debug):
+                updates += 1
+                if debug:
+                    print(f"als-chain: remove {digit} from r{row+1}c{col+1} ({source})")
+
+        return updates
+
+    def _aligned_pair_assignment_feasible(self, cell_a, cell_b, value_a, value_b, mode="local", trial_cache=None):
+        """Return True when assigning (value_a, value_b) is locally feasible.
+
+        local mode: direct house conflicts + common-peer candidate exhaustion.
+        trial mode: local mode plus trial placement with propagation.
+        """
+        ra, ca = cell_a
+        rb, cb = cell_b
+
+        # If the two aligned cells share any house, they cannot take the same value.
+        if (ra == rb or ca == cb or self.infoGrid[ra][ca]["box"] == self.infoGrid[rb][cb]["box"]) and value_a == value_b:
+            return False
+
+        common_peers = self._get_peers(ra, ca) & self._get_peers(rb, cb)
+        for (rp, cp) in common_peers:
+            if self.infoGrid[rp][cp]["value"] != 0:
+                continue
+            remaining = set(self.infoGrid[rp][cp]["possible_values"]) - {value_a, value_b}
+            if len(remaining) == 0:
+                return False
+
+        if mode == "trial" and trial_cache is not None:
+            key = (cell_a, cell_b, value_a, value_b)
+            if key in trial_cache:
+                return trial_cache[key]
+
+            feasible = True
+            trial_game = copy.deepcopy(self)
+            try:
+                trial_game.enterValue(value_a, ra + 1, ca + 1)
+                trial_game.enterValue(value_b, rb + 1, cb + 1)
+                trial_game.updatePossibleValues()
+            except Exception:
+                feasible = False
+
+            trial_cache[key] = feasible
+            return feasible
+
+        return True
+
+    def search_aligned_pair_exclusion(self, debug=False, mode="auto"):
+        """Apply aligned pair exclusion reductions.
+
+        For each peer pair of unsolved cells A/B, remove candidate v from A if
+        every pairing (v, w in B) is infeasible. Symmetric check is applied to B.
+        """
+        if mode == "auto":
+            local_updates = self.search_aligned_pair_exclusion(debug=debug, mode="local")
+            if local_updates > 0:
+                return local_updates
+
+            unsolved_cells = [
+                (i, j)
+                for i in range(9)
+                for j in range(9)
+                if self.infoGrid[i][j]["value"] == 0 and len(self.infoGrid[i][j]["possible_values"]) >= 2
+            ]
+            if len(unsolved_cells) > 30:
+                return 0
+            return self.search_aligned_pair_exclusion(debug=debug, mode="trial")
+
+        if mode not in {"local", "trial"}:
+            raise ValueError("mode must be 'local', 'trial', or 'auto'")
+
+        planned_eliminations = {}
+        unsolved_cells = [
+            (i, j)
+            for i in range(9)
+            for j in range(9)
+            if self.infoGrid[i][j]["value"] == 0 and len(self.infoGrid[i][j]["possible_values"]) >= 2
+        ]
+        trial_cache = {} if mode == "trial" else None
+
+        for idx in range(len(unsolved_cells)):
+            cell_a = unsolved_cells[idx]
+            for jdx in range(idx + 1, len(unsolved_cells)):
+                cell_b = unsolved_cells[jdx]
+
+                if cell_b not in self._get_peers(*cell_a):
+                    continue
+
+                cand_a = list(self.infoGrid[cell_a[0]][cell_a[1]]["possible_values"])
+                cand_b = list(self.infoGrid[cell_b[0]][cell_b[1]]["possible_values"])
+
+                # Keep this pass tractable on dense states.
+                max_cands = 4 if mode == "local" else 3
+                if len(cand_a) > max_cands or len(cand_b) > max_cands:
+                    continue
+
+                # Evaluate A candidates.
+                for value_a in cand_a:
+                    any_feasible = False
+                    for value_b in cand_b:
+                        if self._aligned_pair_assignment_feasible(
+                            cell_a,
+                            cell_b,
+                            value_a,
+                            value_b,
+                            mode=mode,
+                            trial_cache=trial_cache,
+                        ):
+                            any_feasible = True
+                            break
+                    if not any_feasible:
+                        key = (cell_a[0], cell_a[1], value_a)
+                        source = f"aligned_pair_exclusion with r{cell_b[0]+1}c{cell_b[1]+1}"
+                        if key not in planned_eliminations:
+                            planned_eliminations[key] = set()
+                        planned_eliminations[key].add(source)
+
+                # Evaluate B candidates.
+                for value_b in cand_b:
+                    any_feasible = False
+                    for value_a in cand_a:
+                        if self._aligned_pair_assignment_feasible(
+                            cell_a,
+                            cell_b,
+                            value_a,
+                            value_b,
+                            mode=mode,
+                            trial_cache=trial_cache,
+                        ):
+                            any_feasible = True
+                            break
+                    if not any_feasible:
+                        key = (cell_b[0], cell_b[1], value_b)
+                        source = f"aligned_pair_exclusion with r{cell_a[0]+1}c{cell_a[1]+1}"
+                        if key not in planned_eliminations:
+                            planned_eliminations[key] = set()
+                        planned_eliminations[key].add(source)
+
+        updates = 0
+        for (row, col, digit), sources in sorted(planned_eliminations.items()):
+            source = '; '.join(sorted(sources))
+            if self._apply_candidate_elimination_if_safe(row, col, digit, source=source, debug=debug):
+                updates += 1
+                if debug:
+                    print(f"ape: remove {digit} from r{row+1}c{col+1} ({source})")
+
+        return updates
 
     def search_lockedCandidates(self, debug=False):
         """Apply locked candidates (pointing & claiming) reductions.

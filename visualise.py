@@ -138,7 +138,7 @@ class Visualiser(tk.Tk):
                 self.cells[r][c]['font'] = ('Helvetica', 16)
 
         try:
-            self.game = game(gridStr=self.gridStr)
+            self.game = game(gridStr=self.gridStr, aligned_pair_mode='auto')
             self.update_grid()
             self.log_write('New game created')
             self.log_write(self.cells[0][0])
@@ -173,7 +173,7 @@ class Visualiser(tk.Tk):
 
 
     def printStr(self):
-        msg = self.game.getStr()
+        msg = self.game.getStr(with_dots=False) if self.game else 'No game loaded'
         self.log_write(msg)
 
     def poll_stdout(self):
@@ -321,6 +321,6 @@ class Visualiser(tk.Tk):
 
 
 if __name__ == '__main__':
-    puzzleStr = '8..9........524.....5.1.67..2......45.17....3.......164....8..1....6...7......89.'
+    puzzleStr = '.7.16....4....7........8..2..9...2.52..9..1.....5.36..6..2..8..91......3..7.....6'
     app = Visualiser(gridStr=puzzleStr)
     app.mainloop()
