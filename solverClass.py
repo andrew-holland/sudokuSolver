@@ -1,6 +1,7 @@
 class game:
-    def __init__(self, gridStr):
+    def __init__(self, gridStr, verbose_steps=True):
         self.valueGridStr = gridStr
+        self.verbose_steps = verbose_steps
         self.valueGrid = [
             [0 if char == '.' else int(char) for char in self.valueGridStr[row_index:row_index + 9]]
             for row_index in range(0, len(self.valueGridStr), 9)
@@ -50,43 +51,49 @@ class game:
                     else:
                         self.infoGrid[i][j]["possible_values"] = []
 
-            #then rule out values using naked pairs method
-            #create pairs dictionary, searching cell by cell for value != 0 and len(possible_values) == 2, then add to dictionary with key as tuple of possible values and value as list of cell coordinates
-            pairsDict = {}
-            for i in range(9):
-                for j in range(9):
-                    if self.infoGrid[i][j]["value"] == 0 and len(self.infoGrid[i][j]["possible_values"]) == 2:
-                        key = tuple(sorted(self.infoGrid[i][j]["possible_values"]))
-                        if key not in pairsDict:
-                            pairsDict[key] = []
-                        pairsDict[key].append((i, j))
-
-            #now for each pair in pairsDict, if the length of the value list is 2, then we have a naked pair, and we can eliminate those values from other cells in that row, column, or box
-            for pair, cells in pairsDict.items():
-                if len(cells) == 2:
-                    (i1, j1), (i2, j2) = cells
-                    same_row = i1 == i2
-                    same_col = j1 == j2
-                    same_box = self.infoGrid[i1][j1]["box"] == self.infoGrid[i2][j2]["box"]
-                    if not (same_row or same_col or same_box):
+            # then rule out values using naked pairs method.
+            # A naked pair must be detected within a single unit (row/column/box),
+            # not globally across the full grid.
+            def apply_naked_pairs_to_unit(unit_cells):
+                pair_to_cells = {}
+                for (r, c) in unit_cells:
+                    if self.infoGrid[r][c]["value"] != 0:
                         continue
-                    # print(f"Naked pair found: {pair} in cells {cells}")
-                    # eliminate those values only from the shared house
-                    for i in range(9):
-                        for j in range(9):
-                            if (i, j) not in cells and self.infoGrid[i][j]["value"] == 0:
-                                in_same_house = False
-                                if same_row and i == i1:
-                                    in_same_house = True
-                                elif same_col and j == j1:
-                                    in_same_house = True
-                                elif same_box and self.infoGrid[i][j]["box"] == self.infoGrid[i1][j1]["box"]:
-                                    in_same_house = True
-                                if in_same_house:
-                                    for value in pair:
-                                        if value in self.infoGrid[i][j]["possible_values"]:
-                                            # print(f"Eliminating {value} from cell ({i+1}, {j+1})")
-                                            self.infoGrid[i][j]["possible_values"].remove(value)
+                    possibles = self.infoGrid[r][c]["possible_values"]
+                    if len(possibles) != 2:
+                        continue
+                    key = tuple(sorted(possibles))
+                    if key not in pair_to_cells:
+                        pair_to_cells[key] = []
+                    pair_to_cells[key].append((r, c))
+
+                for pair, cells in pair_to_cells.items():
+                    if len(cells) != 2:
+                        continue
+                    pair_cells = set(cells)
+                    for (r, c) in unit_cells:
+                        if (r, c) in pair_cells:
+                            continue
+                        if self.infoGrid[r][c]["value"] != 0:
+                            continue
+                        for value in pair:
+                            if value in self.infoGrid[r][c]["possible_values"]:
+                                self.infoGrid[r][c]["possible_values"].remove(value)
+
+            # Rows
+            for i in range(9):
+                apply_naked_pairs_to_unit([(i, j) for j in range(9)])
+
+            # Columns
+            for j in range(9):
+                apply_naked_pairs_to_unit([(i, j) for i in range(9)])
+
+            # Boxes
+            for box_row in range(3):
+                for box_col in range(3):
+                    br = box_row * 3
+                    bc = box_col * 3
+                    apply_naked_pairs_to_unit([(br + dr, bc + dc) for dr in range(3) for dc in range(3)])
 
             #then use hidden pairs method
             hidden_pairs_updates = self.search_hiddenPairs()
@@ -206,13 +213,17 @@ class game:
     def getStr(self):
         return ''.join(str(val) if val != 0 else '.' for row in self.valueGrid for val in row)
 
+    def _step_log(self, msg):
+        if self.verbose_steps:
+            print(msg)
+
     def runSolverAuto(self):
         currentOpen = self.openValues
         while self.openValues > 0:
             # print(f"Loop iteration {loopNo+1}, {self.openValues} empty cells remaining")
             self.solverStep()
             if self.openValues == currentOpen:
-                print("No further progress being made")
+                self._step_log("No further progress being made")
                 break
             else:
                 currentOpen = self.openValues
@@ -226,6 +237,7 @@ class game:
         allSingles.extend(self.search_nakedSingles())
         allSingles.extend(self.search_hiddenSingles())
         if len(allSingles) > 0:
+            self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
             self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
             return
 
@@ -242,6 +254,7 @@ class game:
         allSingles.extend(self.search_nakedSingles())
         allSingles.extend(self.search_hiddenSingles())
         if len(allSingles) > 0:
+            self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
             self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
             return
 
@@ -252,6 +265,7 @@ class game:
                 allSingles.extend(self.search_nakedSingles())
                 allSingles.extend(self.search_hiddenSingles())
                 if len(allSingles) > 0:
+                    self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
                     self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
                     return
 
@@ -264,18 +278,18 @@ class game:
                 allSingles.extend(self.search_nakedSingles())
                 allSingles.extend(self.search_hiddenSingles())
                 if len(allSingles) > 0:
+                    self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
                     self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
                     return
 
-                # Colour traps are the first advanced reduction.
+                # Locked candidates are the first advanced reduction.
                 try:
-                    print('trying colour traps')
-                    color_updates = self.search_colorTraps(debug=True)
-                    print(color_updates)
+                    locked_updates = self.search_lockedCandidates(debug=False)
                 except Exception:
-                    color_updates = 0
+                    locked_updates = 0
 
-                if color_updates > 0:
+                if locked_updates > 0:
+                    self._step_log(f"step: locked candidates removed {locked_updates} candidate(s)")
                     try:
                         self.updatePossibleValues()
                     except Exception:
@@ -285,20 +299,20 @@ class game:
                     allSingles.extend(self.search_nakedSingles())
                     allSingles.extend(self.search_hiddenSingles())
                     if len(allSingles) > 0:
+                        self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
                         self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
                         return
 
                     continue
 
-                # Locked candidates are the second advanced reduction.
+                # Colour traps are the second advanced reduction.
                 try:
-                    print('trying locked candidates')
-                    locked_updates = self.search_lockedCandidates(debug=True)
-                    print(locked_updates)
+                    color_updates = self.search_colorTraps(debug=False)
                 except Exception:
-                    locked_updates = 0
+                    color_updates = 0
 
-                if locked_updates > 0:
+                if color_updates > 0:
+                    self._step_log(f"step: colour traps removed {color_updates} candidate(s)")
                     try:
                         self.updatePossibleValues()
                     except Exception:
@@ -308,6 +322,53 @@ class game:
                     allSingles.extend(self.search_nakedSingles())
                     allSingles.extend(self.search_hiddenSingles())
                     if len(allSingles) > 0:
+                        self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
+                        self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
+                        return
+
+                    continue
+
+                # Bridge colouring is the third advanced reduction.
+                try:
+                    bridge_updates = self.search_bridgeColoring(debug=False)
+                except Exception:
+                    bridge_updates = 0
+
+                if bridge_updates > 0:
+                    self._step_log(f"step: bridge colouring removed {bridge_updates} candidate(s)")
+                    try:
+                        self.updatePossibleValues()
+                    except Exception:
+                        raise
+
+                    allSingles = []
+                    allSingles.extend(self.search_nakedSingles())
+                    allSingles.extend(self.search_hiddenSingles())
+                    if len(allSingles) > 0:
+                        self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
+                        self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
+                        return
+
+                    continue
+
+                # XY wings are the fourth advanced reduction.
+                try:
+                    xy_wing_updates = self.search_xy_wings(debug=False)
+                except Exception:
+                    xy_wing_updates = 0
+
+                if xy_wing_updates > 0:
+                    self._step_log(f"step: xy wings removed {xy_wing_updates} candidate(s)")
+                    try:
+                        self.updatePossibleValues()
+                    except Exception:
+                        raise
+
+                    allSingles = []
+                    allSingles.extend(self.search_nakedSingles())
+                    allSingles.extend(self.search_hiddenSingles())
+                    if len(allSingles) > 0:
+                        self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
                         self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
                         return
 
@@ -315,13 +376,12 @@ class game:
 
                 # XY chains are the final advanced reduction.
                 try:
-                    print('trying xy chains')
-                    xy_updates = self.search_xy_chains(debug=True, stop_on_first_elim=True)
-                    print(xy_updates)
+                    xy_updates = self.search_xy_chains(debug=False, stop_on_first_elim=True)
                 except Exception:
                     xy_updates = 0
 
                 if xy_updates > 0:
+                    self._step_log(f"step: xy chains removed {xy_updates} candidate(s)")
                     try:
                         self.updatePossibleValues()
                     except Exception:
@@ -331,6 +391,7 @@ class game:
                     allSingles.extend(self.search_nakedSingles())
                     allSingles.extend(self.search_hiddenSingles())
                     if len(allSingles) > 0:
+                        self._step_log(f"step: placing {allSingles[0][0]} at r{allSingles[0][1]}c{allSingles[0][2]} via {allSingles[0][3]}")
                         self.enterValue(value=allSingles[0][0], row=allSingles[0][1], col=allSingles[0][2])
                         return
 
@@ -462,6 +523,83 @@ class game:
                     print(f"found a common cell r{i+1}c{j+1} eliminating {digit}")
         return eliminated_cells
 
+    def search_xy_wings(self, debug=False):
+        """Apply classic XY-wing eliminations."""
+        updates = 0
+        bivalue_cells = [
+            (i, j)
+            for i in range(9)
+            for j in range(9)
+            if self.infoGrid[i][j]["value"] == 0 and len(self.infoGrid[i][j]["possible_values"]) == 2
+        ]
+
+        possible_snapshot = {
+            (i, j): tuple(sorted(self.infoGrid[i][j]["possible_values"]))
+            for (i, j) in bivalue_cells
+        }
+        planned_eliminations = {}
+
+        for pivot in bivalue_cells:
+            pivot_vals = set(possible_snapshot[pivot])
+            if len(pivot_vals) != 2:
+                continue
+            x, y = tuple(pivot_vals)
+
+            pivot_peers = [peer for peer in self._get_peers(*pivot) if peer in possible_snapshot]
+            xz_candidates = []
+            yz_candidates = []
+
+            for peer in pivot_peers:
+                peer_vals = set(possible_snapshot[peer])
+                shared = pivot_vals & peer_vals
+                if len(shared) != 1:
+                    continue
+                shared_digit = next(iter(shared))
+                other = next(iter(peer_vals - {shared_digit}))
+                if other in pivot_vals:
+                    continue
+                if shared_digit == x:
+                    xz_candidates.append((peer, other))
+                elif shared_digit == y:
+                    yz_candidates.append((peer, other))
+
+            for (p1, z1) in xz_candidates:
+                for (p2, z2) in yz_candidates:
+                    if p1 == p2 or z1 != z2:
+                        continue
+
+                    z = z1
+                    common = self._get_peers(*p1) & self._get_peers(*p2)
+                    for (i, j) in common:
+                        if (i, j) in (pivot, p1, p2):
+                            continue
+                        if self.infoGrid[i][j]["value"] != 0:
+                            continue
+                        if z not in self.infoGrid[i][j]["possible_values"]:
+                            continue
+                        key = (i, j, z)
+                        if key not in planned_eliminations:
+                            planned_eliminations[key] = (pivot, p1, p2)
+
+        for (i, j, z), (pivot, p1, p2) in planned_eliminations.items():
+            if self.infoGrid[i][j]["value"] != 0:
+                continue
+            if z not in self.infoGrid[i][j]["possible_values"]:
+                continue
+            if len(self.infoGrid[i][j]["possible_values"]) == 1:
+                raise ValueError(f"XY-wing elimination would empty cell ({i+1},{j+1})")
+
+            self._remove_candidate(i, j, z, source=f"xy_wing pivot={pivot} pincers={p1},{p2}", debug=debug)
+            updates += 1
+            if debug:
+                print(
+                    f"XY-wing pivot r{pivot[0]+1}c{pivot[1]+1} {sorted(set(possible_snapshot[pivot]))}; "
+                    f"pincers r{p1[0]+1}c{p1[1]+1}, r{p2[0]+1}c{p2[1]+1}; "
+                    f"remove {z} from r{i+1}c{j+1}"
+                )
+
+        return updates
+
     def search_xy_chains(self, max_chain_length=10, debug=False, stop_on_first_elim=False):
         updates = 0
         bivalue_cells = [
@@ -481,33 +619,6 @@ class game:
                 f"r{r+1}c{c+1}{list(possible_snapshot[(r, c)])}"
                 for (r, c) in path
             )
-
-        def is_strong_link(a, b, digit):
-            shared_houses = []
-            if a[0] == b[0]:
-                shared_houses.append(('row', a[0]))
-            if a[1] == b[1]:
-                shared_houses.append(('col', a[1]))
-            if self.infoGrid[a[0]][a[1]]['box'] == self.infoGrid[b[0]][b[1]]['box']:
-                shared_houses.append(('box', self.infoGrid[a[0]][a[1]]['box']))
-
-            for house_type, house_id in shared_houses:
-                if house_type == 'row':
-                    cells = [(house_id, j) for j in range(9)]
-                elif house_type == 'col':
-                    cells = [(i, house_id) for i in range(9)]
-                else:
-                    br = ((house_id - 1) // 3) * 3
-                    bc = ((house_id - 1) % 3) * 3
-                    cells = [(br + dr, bc + dc) for dr in range(3) for dc in range(3)]
-
-                occurrences = 0
-                for (ci, cj) in cells:
-                    if self.infoGrid[ci][cj]['value'] == 0 and digit in self.infoGrid[ci][cj]['possible_values']:
-                        occurrences += 1
-                if occurrences == 2:
-                    return True
-            return False
 
         for start in bivalue_cells:
             start_row, start_col = start
@@ -531,12 +642,9 @@ class game:
                     if neighbor == start or neighbor not in possible_snapshot:
                         continue
                     neighbor_values = set(possible_snapshot[neighbor])
-                    shared = start_values & neighbor_values
-                    if shared != {link_digit}:
+                    if link_digit not in neighbor_values:
                         continue
-                    if not is_strong_link(start, neighbor, link_digit):
-                        continue
-                    stack.append((neighbor, link_digit, [start, neighbor]))
+                    stack.append((neighbor, link_digit, [start, neighbor], [link_digit]))
 
                 def path_all_in_same_house(path):
                     rows = {cell[0] for cell in path}
@@ -544,7 +652,7 @@ class game:
                     boxes = {self.infoGrid[cell[0]][cell[1]]['box'] for cell in path}
                     return len(rows) == 1 or len(cols) == 1 or len(boxes) == 1
 
-                def chain_forces_target_if_start_not_target(path, target_digit):
+                def chain_forces_target_if_start_not_target(path, target_digit, edge_digits):
                     # With start forced to the non-target candidate, propagate each
                     # strong-link assignment along the chain and verify that the
                     # endpoint is forced to the target digit.
@@ -554,25 +662,26 @@ class game:
                         return False
                     current_value = start_values[1] if start_values[0] == target_digit else start_values[0]
 
-                    for idx in range(len(path) - 1):
-                        a = path[idx]
+                    if len(edge_digits) != len(path) - 1:
+                        return False
+
+                    for idx in range(len(edge_digits)):
+                        edge_digit = edge_digits[idx]
                         b = path[idx + 1]
-                        shared_digits = set(possible_snapshot[a]) & set(possible_snapshot[b])
-                        if len(shared_digits) != 1:
+                        b_values = set(possible_snapshot[b])
+                        if edge_digit not in b_values:
                             return False
-                        shared_digit = next(iter(shared_digits))
-                        if current_value == shared_digit:
-                            next_values = set(possible_snapshot[b]) - {shared_digit}
-                            if len(next_values) != 1:
-                                return False
-                            current_value = next_values.pop()
-                        else:
-                            current_value = shared_digit
+                        if current_value != edge_digit:
+                            return False
+                        next_values = b_values - {edge_digit}
+                        if len(next_values) != 1:
+                            return False
+                        current_value = next_values.pop()
 
                     return current_value == target_digit
 
                 while stack:
-                    current, incoming_digit, path = stack.pop()
+                    current, incoming_digit, path, edge_digits = stack.pop()
                     ci, cj = current
                     current_values = set(possible_snapshot[current])
 
@@ -580,7 +689,7 @@ class game:
                         if path_all_in_same_house(path):
                             if debug:
                                 print(f"skip XY chain on same house: {fmt_path(path)}")
-                        elif not chain_forces_target_if_start_not_target(path, target_digit):
+                        elif not chain_forces_target_if_start_not_target(path, target_digit, edge_digits):
                             if debug:
                                 print(f"skip XY chain that does not force target {target_digit}: {fmt_path(path)}")
                         else:
@@ -610,12 +719,9 @@ class game:
                         if next_cell in path or next_cell not in possible_snapshot:
                             continue
                         next_values = set(possible_snapshot[next_cell])
-                        shared = current_values & next_values
-                        if shared != {outgoing_digit}:
+                        if outgoing_digit not in next_values:
                             continue
-                        if not is_strong_link(current, next_cell, outgoing_digit):
-                            continue
-                        stack.append((next_cell, outgoing_digit, path + [next_cell]))
+                        stack.append((next_cell, outgoing_digit, path + [next_cell], edge_digits + [outgoing_digit]))
 
         return updates
 
@@ -696,22 +802,11 @@ class game:
         return total_updates
 
     def _remove_candidate(self, i, j, value, source=None, debug=False):
-        """Centralized candidate removal with extra debug and safety checks.
-
-        If the removal targets r1c8 (0,7) and value==2, raise an exception so
-        we can trace where it came from.
-        """
+        """Centralized candidate removal with optional debug logging."""
         # ensure candidate exists
         cell = self.infoGrid[i][j]
         if value not in cell["possible_values"]:
             return
-
-        # special-case detection
-        if (i, j) == (0, 7) and value == 2:
-            import traceback
-            print(f"ERROR: attempt to remove 2 from r1c8 by {source}")
-            traceback.print_stack()
-            raise ValueError("Attempted removal of 2 from r1c8")
 
         # normal removal
         cell["possible_values"].remove(value)
@@ -827,6 +922,216 @@ class game:
                                 updates += 1
                                 if debug:
                                     print(f"locked: remove {digit} from r{r+1}c{c+1} (claiming from col {j+1} into box {box+1})")
+
+        return updates
+
+    def search_bridgeColoring(self, debug=False):
+        """Apply bridge-colouring eliminations across two strong-link clusters.
+
+        For a digit, build strong-link clusters (bicolored components). If two
+        clusters are connected by two or more weak links (bridges), evaluate all
+        colour assignments for the two clusters under those weak constraints and
+        remove candidates that are false in every assignment.
+        """
+        updates = 0
+
+        for digit in range(1, 10):
+            candidate_cells = [
+                (i, j)
+                for i in range(9)
+                for j in range(9)
+                if self.infoGrid[i][j]["value"] == 0 and digit in self.infoGrid[i][j]["possible_values"]
+            ]
+            if len(candidate_cells) < 4:
+                continue
+
+            # Build strong-link edges for this digit from houses where the digit
+            # appears in exactly two candidate cells.
+            strong_edges = set()
+
+            def add_strong_edge(cells):
+                if len(cells) == 2:
+                    a, b = cells
+                    if a != b:
+                        edge = (a, b) if a < b else (b, a)
+                        strong_edges.add(edge)
+
+            for i in range(9):
+                row_cells = [
+                    (i, j)
+                    for j in range(9)
+                    if self.infoGrid[i][j]["value"] == 0 and digit in self.infoGrid[i][j]["possible_values"]
+                ]
+                add_strong_edge(row_cells)
+
+            for j in range(9):
+                col_cells = [
+                    (i, j)
+                    for i in range(9)
+                    if self.infoGrid[i][j]["value"] == 0 and digit in self.infoGrid[i][j]["possible_values"]
+                ]
+                add_strong_edge(col_cells)
+
+            for br in range(0, 9, 3):
+                for bc in range(0, 9, 3):
+                    box_cells = [
+                        (i, j)
+                        for i in range(br, br + 3)
+                        for j in range(bc, bc + 3)
+                        if self.infoGrid[i][j]["value"] == 0 and digit in self.infoGrid[i][j]["possible_values"]
+                    ]
+                    add_strong_edge(box_cells)
+
+            if not strong_edges:
+                continue
+
+            adjacency = {cell: set() for cell in candidate_cells}
+            for a, b in strong_edges:
+                adjacency[a].add(b)
+                adjacency[b].add(a)
+
+            # Build bicolored strong-link components.
+            components = []
+            node_component = {}
+            node_color = {}
+            visited = set()
+
+            for seed in candidate_cells:
+                if seed in visited or not adjacency[seed]:
+                    continue
+
+                queue = [seed]
+                local_color = {seed: 0}
+                local_nodes = {seed}
+                visited.add(seed)
+                valid_component = True
+
+                while queue and valid_component:
+                    current = queue.pop(0)
+                    for nxt in adjacency[current]:
+                        expected = 1 - local_color[current]
+                        if nxt not in local_color:
+                            local_color[nxt] = expected
+                            local_nodes.add(nxt)
+                            queue.append(nxt)
+                            visited.add(nxt)
+                        elif local_color[nxt] != expected:
+                            valid_component = False
+                            break
+
+                if not valid_component or len(local_nodes) < 2:
+                    continue
+
+                comp_id = len(components)
+                components.append(list(local_nodes))
+                for node in local_nodes:
+                    node_component[node] = comp_id
+                    node_color[node] = local_color[node]
+
+            if len(components) < 2:
+                continue
+
+            # Collect weak links between different strong-link components.
+            weak_links_by_pair = {}
+
+            def add_weak_links_from_house(house_cells):
+                for idx in range(len(house_cells)):
+                    for jdx in range(idx + 1, len(house_cells)):
+                        a = house_cells[idx]
+                        b = house_cells[jdx]
+                        if a not in node_component or b not in node_component:
+                            continue
+                        ca = node_component[a]
+                        cb = node_component[b]
+                        if ca == cb:
+                            continue
+                        if ca < cb:
+                            key = (ca, cb)
+                            link = (a, b)
+                        else:
+                            key = (cb, ca)
+                            link = (b, a)
+                        if key not in weak_links_by_pair:
+                            weak_links_by_pair[key] = set()
+                        weak_links_by_pair[key].add(link)
+
+            for i in range(9):
+                row_cells = [
+                    (i, j)
+                    for j in range(9)
+                    if self.infoGrid[i][j]["value"] == 0 and digit in self.infoGrid[i][j]["possible_values"]
+                ]
+                add_weak_links_from_house(row_cells)
+
+            for j in range(9):
+                col_cells = [
+                    (i, j)
+                    for i in range(9)
+                    if self.infoGrid[i][j]["value"] == 0 and digit in self.infoGrid[i][j]["possible_values"]
+                ]
+                add_weak_links_from_house(col_cells)
+
+            for br in range(0, 9, 3):
+                for bc in range(0, 9, 3):
+                    box_cells = [
+                        (i, j)
+                        for i in range(br, br + 3)
+                        for j in range(bc, bc + 3)
+                        if self.infoGrid[i][j]["value"] == 0 and digit in self.infoGrid[i][j]["possible_values"]
+                    ]
+                    add_weak_links_from_house(box_cells)
+
+            for (comp_a, comp_b), links in weak_links_by_pair.items():
+                if len(links) < 2:
+                    continue
+
+                links = list(links)
+                valid_assignments = []
+                for ta in (False, True):
+                    for tb in (False, True):
+                        assignment_valid = True
+                        for (a, b) in links:
+                            a_true = ta if node_color[a] == 0 else (not ta)
+                            b_true = tb if node_color[b] == 0 else (not tb)
+                            if a_true and b_true:
+                                assignment_valid = False
+                                break
+                        if assignment_valid:
+                            valid_assignments.append((ta, tb))
+
+                if not valid_assignments:
+                    continue
+
+                # Remove candidates that are false for all valid assignments.
+                for node in components[comp_a] + components[comp_b]:
+                    i, j = node
+                    if self.infoGrid[i][j]["value"] != 0:
+                        continue
+                    if digit not in self.infoGrid[i][j]["possible_values"]:
+                        continue
+
+                    always_false = True
+                    for (ta, tb) in valid_assignments:
+                        if node_component[node] == comp_a:
+                            node_true = ta if node_color[node] == 0 else (not ta)
+                        else:
+                            node_true = tb if node_color[node] == 0 else (not tb)
+                        if node_true:
+                            always_false = False
+                            break
+
+                    if not always_false:
+                        continue
+                    if len(self.infoGrid[i][j]["possible_values"]) == 1:
+                        raise ValueError(f"Bridge-colouring elimination would empty cell ({i+1},{j+1})")
+
+                    self._remove_candidate(i, j, digit, source=f"bridge_colouring digit{digit} comps={comp_a},{comp_b}", debug=debug)
+                    updates += 1
+                    if debug:
+                        print(
+                            f"bridge colouring: remove {digit} from r{i+1}c{j+1} "
+                            f"using components {comp_a} and {comp_b}"
+                        )
 
         return updates
 

@@ -36,8 +36,11 @@ class Visualiser(tk.Tk):
         self.default_bg = 'white'
         self.green_bg = '#c8ffc8'
         self.amber_bg = '#ffe8b3'
+        self.blue_bg = '#d9f0ff'
         self.last_grid = None
-        self.last_changed_cells = []
+        self.last_possibles = None
+        self.last_value_changed_cells = []
+        self.last_candidate_changed_cells = []
         self.show_possibles = False
 
         # Frames
@@ -103,6 +106,13 @@ class Visualiser(tk.Tk):
         tk.Button(ctrl, text='Toggle Possibles', command=self.toggle_possibles).pack(side=tk.LEFT)
         tk.Button(ctrl, text='Print Str', command=self.printStr).pack(side=tk.LEFT)
 
+        legend = tk.Frame(left)
+        legend.pack(fill=tk.X, padx=10, pady=(4, 8))
+
+        self._add_legend_item(legend, self.green_bg, 'New value this step')
+        self._add_legend_item(legend, self.amber_bg, 'Previous value change')
+        self._add_legend_item(legend, self.blue_bg, 'Candidate change this step')
+
         # Log
         tk.Label(right, text='Solver Log').pack()
         self.log = scrolledtext.ScrolledText(right, width=50, height=35, state='disabled')
@@ -117,7 +127,9 @@ class Visualiser(tk.Tk):
             return
 
         self.last_grid = None
-        self.last_changed_cells = []
+        self.last_possibles = None
+        self.last_value_changed_cells = []
+        self.last_candidate_changed_cells = []
         self.show_possibles = False
         self._reset_cell_backgrounds()
         for r in range(9):
@@ -182,10 +194,14 @@ class Visualiser(tk.Tk):
         self.log.configure(state='disabled')
 
     def _clear_old_highlights(self):
-        for r, c in self.last_changed_cells:
+        for r, c in self.last_value_changed_cells:
             cell = self.cells[r][c]
             if cell['bg'] == self.green_bg:
                 cell['bg'] = self.amber_bg
+        for r, c in self.last_candidate_changed_cells:
+            cell = self.cells[r][c]
+            if cell['bg'] == self.blue_bg:
+                cell['bg'] = self.default_bg
 
     def _reset_cell_backgrounds(self):
         for r in range(9):
@@ -201,6 +217,15 @@ class Visualiser(tk.Tk):
             if n % 3 == 0 and n != 9:
                 text += '\n'
         return text
+
+    def _add_legend_item(self, parent, color, label):
+        item = tk.Frame(parent)
+        item.pack(side=tk.LEFT, padx=(0, 12))
+
+        swatch = tk.Label(item, bg=color, width=2, height=1, relief='solid', bd=1)
+        swatch.pack(side=tk.LEFT, padx=(0, 4))
+
+        tk.Label(item, text=label, font=('Helvetica', 9)).pack(side=tk.LEFT)
 
     def _render_cell(self, r, c, txt, possibles=None):
         cell = self.cells[r][c]
@@ -224,29 +249,51 @@ class Visualiser(tk.Tk):
 
         try:
             self._clear_old_highlights()
-            new_changed = []
+            new_value_changed = []
+            new_candidate_changed = []
             info_grid = getattr(self.game, 'infoGrid', None)
+            current_possibles = [[tuple() for _ in range(9)] for _ in range(9)]
             for r in range(9):
                 for c in range(9):
                     val = grid[r][c]
                     txt = str(val) if val not in (0, None, '') else ''
-                    if self.last_grid is not None and txt != self.last_grid[r][c]:
+                    possibles = None
+                    if info_grid is not None and not txt:
+                        try:
+                            possibles = info_grid[r][c].get('possible_values', [])
+                        except Exception:
+                            possibles = []
+                    current_possibles[r][c] = tuple(sorted(possibles or []))
+
+                    value_changed = self.last_grid is not None and txt != self.last_grid[r][c]
+                    possibles_changed = (
+                        self.show_possibles
+                        and self.last_possibles is not None
+                        and not txt
+                        and current_possibles[r][c] != self.last_possibles[r][c]
+                    )
+
+                    if value_changed:
                         self._render_cell(r, c, txt)
                         self.cells[r][c]['bg'] = self.green_bg
-                        new_changed.append((r, c))
+                        new_value_changed.append((r, c))
+                    elif possibles_changed:
+                        self._render_cell(r, c, txt)
+                        if self.show_possibles and not txt:
+                            self._render_cell(r, c, txt, possibles)
+                        self.cells[r][c]['bg'] = self.blue_bg
+                        new_candidate_changed.append((r, c))
                     else:
-                        possibles = None
-                        if self.show_possibles and not txt and info_grid is not None:
-                            try:
-                                possibles = info_grid[r][c].get('possible_values', [])
-                            except Exception:
-                                possibles = None
+                        if not self.show_possibles:
+                            possibles = None
                         self._render_cell(r, c, txt, possibles)
-                        if self.cells[r][c]['bg'] not in (self.green_bg, self.amber_bg):
+                        if self.cells[r][c]['bg'] not in (self.green_bg, self.amber_bg, self.blue_bg):
                             self.cells[r][c]['bg'] = self.default_bg
 
             self.last_grid = [[str(grid[r][c]) if grid[r][c] not in (0, None, '') else '' for c in range(9)] for r in range(9)]
-            self.last_changed_cells = new_changed
+            self.last_possibles = current_possibles
+            self.last_value_changed_cells = new_value_changed
+            self.last_candidate_changed_cells = new_candidate_changed
         except Exception:
             pass
 
@@ -274,6 +321,6 @@ class Visualiser(tk.Tk):
 
 
 if __name__ == '__main__':
-    puzzleStr = '..5983746387654219..9271385.387...249..3.58677..84..31..31984.2.9.4..6.88..5..193'
+    puzzleStr = '8..9........524.....5.1.67..2......45.17....3.......164....8..1....6...7......89.'
     app = Visualiser(gridStr=puzzleStr)
     app.mainloop()
